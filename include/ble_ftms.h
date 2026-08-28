@@ -14,6 +14,8 @@
 #define BLE_UUID_FTMS_SERVICE           "00001826-0000-1000-8000-00805F9B34FB" // Service: Fitness Machine
 #define BLE_UUID_FTMS_FEATURE           "00002ACC-0000-1000-8000-00805F9B34FB" // Characteristic: Feature
 #define BLE_UUID_FTMS_TREADMILL_DATA    "00002ACD-0000-1000-8000-00805F9B34FB" // Characteristic: Treadmill Data
+#define BLE_UUID_FTMS_SPEED_RANGE       "00002AD4-0000-1000-8000-00805F9B34FB" // Characteristic: Supported Speed Range
+#define BLE_UUID_FTMS_INCLINE_RANGE     "00002AD5-0000-1000-8000-00805F9B34FB" // Characteristic: Supported Inclination Range
 #define BLE_UUID_FTMS_CONTROL_POINT     "00002AD9-0000-1000-8000-00805F9B34FB" // Characteristic: Control Point
 #define BLE_UUID_FTMS_STATUS            "00002ADA-0000-1000-8000-00805F9B34FB" // Characteristic: Status
 
@@ -106,6 +108,8 @@ private:
 
     BLECharacteristic* _pFeatureChar;
     BLECharacteristic* _pTreadmillDataChar;
+    BLECharacteristic* _pSpeedRangeChar;
+    BLECharacteristic* _pInclineRangeChar;
     BLECharacteristic* _pControlPointChar;
     BLECharacteristic* _pStatusChar;
 

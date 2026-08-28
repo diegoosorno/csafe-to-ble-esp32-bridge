@@ -104,29 +104,33 @@ void loop() {
     const TreadmillTelemetry_t& telem = csafe.getTelemetry();
 
     // 2. Sincronización Inicial (Handshake) si la caminadora está desconectada
+    //    CORRECCIÓN v2.2: ya NO hay 'return' aquí para no bloquear las notificaciones BLE.
+    //    Kinni FTMS Checker necesita recibir paquetes incluso cuando CSAFE no responde.
     if (!telem.is_connected) {
         if (currentMillis - lastHandshakeAttempt >= 1500) {
             lastHandshakeAttempt = currentMillis;
-            Serial.println("[CSAFE] Intentando handshake con la caminadora (RESET -> GETSTATUS)...");
+            Serial.println("[CSAFE] Intentando handshake con la caminadora...");
             csafe.reset();
             delay(80);
             if (csafe.ping()) {
-                Serial.println("[CSAFE] ¡Caminadora detectada y sincronizada correctamente!");
+                Serial.println("[CSAFE] ¡Caminadora detectada y sincronizada!");
                 csafe.goIdle();
             } else {
-                Serial.println("[CSAFE] Sin respuesta. Verifique cables RJ45 P9/P10 y alimentacion.");
+                Serial.println("[CSAFE] Sin respuesta. Verifique cables RJ45.");
             }
         }
-        return;
+        // Sin 'return' — el loop continúa hacia las notificaciones BLE
     }
 
-    // 3. Sondeo Periódico de Métricas a la Caminadora (Polling CSAFE)
-    if (currentMillis - lastPollTime >= POLLING_INTERVAL_MS) {
+    // 3. Sondeo Periódico de Métricas CSAFE (solo si hay conexión)
+    if (telem.is_connected && (currentMillis - lastPollTime >= POLLING_INTERVAL_MS)) {
         lastPollTime = currentMillis;
         csafe.pollAllMetrics();
     }
 
-    // 4. Transmisión Inalámbrica a la App Conectada (BLE FTMS Notify: 0x2ACD)
+    // 4. Notificación BLE FTMS (0x2ACD) — SE ENVÍA SIEMPRE aunque CSAFE no responda.
+    //    Con CSAFE desconectado, se notifican ceros (velocidad=0, inclinación=0, etc.)
+    //    Esto es lo que el FTMS Checker de Kinni necesita para contar paquetes en reposo.
     if (currentMillis - lastBleNotifyTime >= BLE_NOTIFY_INTERVAL) {
         lastBleNotifyTime = currentMillis;
         if (ftmsServer.isClientConnected()) {
@@ -137,11 +141,7 @@ void loop() {
     // 5. Emisión de Logs y JSON por Serial USB
     if (currentMillis - lastJsonLogTime >= JSON_LOG_INTERVAL) {
         lastJsonLogTime = currentMillis;
-
-        // Log formateado
         csafe.printTelemetry(Serial);
-
-        // JSON para scripts externos / Node-RED / PC
         Serial.printf("[JSON] %s\n", csafe.getTelemetryJSON().c_str());
     }
 }

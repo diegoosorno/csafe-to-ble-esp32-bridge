@@ -83,6 +83,8 @@ El ESP32 implementa el perfil GATT estándar **FTMS (v1.0)** del Bluetooth SIG p
 |                                                                                   |
 |  ├── Fitness Machine Feature (0x2ACC)         [Propiedades: READ]                |
 |  ├── Treadmill Data (0x2ACD)                  [Propiedades: NOTIFY] + CCCD 0x2902|
+|  ├── Supported Speed Range (0x2AD4)           [Propiedades: READ: 0.8-20.0 km/h] |
+|  ├── Supported Inclination Range (0x2AD5)     [Propiedades: READ: 0.0-15.0 %]    |
 |  ├── Fitness Machine Control Point (0x2AD9)   [Propiedades: WRITE, INDICATE]     |
 |  └── Fitness Machine Status (0x2ADA)          [Propiedades: NOTIFY] + CCCD 0x2902|
 +-----------------------------------------------------------------------------------+

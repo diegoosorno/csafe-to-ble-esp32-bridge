@@ -52,4 +52,10 @@
 ### Fase 7: Validación, Pruebas y Corrección de Compatibilidad
 - [x] **T8.1:** Crear suite de validación `test/test_ftms.py` para verificar la serialización de bytes FTMS v1.0 y el cálculo de parámetros.
 - [x] **T8.2:** Ejecutar suite de pruebas y documentar resultados en `walkthrough.md`.
-- [x] **T8.3:** **Corrección de Compatibilidad ESP32 Core 3.x:** Corregido error de conversión de tipos `std::string` a `String` en `ControlPointCallbacks::onWrite` tanto en el sketch Arduino IDE ([`csafe_esp32_treadmill.ino`](file:///c:/Users/ieyo/Documents/antigravity/valiant-carson/csafe_esp32_treadmill/csafe_esp32_treadmill.ino)) como en PlatformIO ([`src/ble_ftms.cpp`](file:///c:/Users/ieyo/Documents/antigravity/valiant-carson/src/ble_ftms.cpp)).
+- [x] **T8.3:** **Corrección de Compatibilidad ESP32 Core 3.x:** Corregido error de conversión de tipos `std::string` a `String` en `ControlPointCallbacks::onWrite`.
+- [x] **T8.4:** **Optimización tras Informe Kinni FTMS Checker:**
+  - Añadidas características **Supported Speed Range (`0x2AD4`)** (0.8–20.0 km/h) y **Supported Inclination Range (`0x2AD5`)** (0.0–15.0 %).
+  - Corregidos códigos hex de comandos CSAFE: `CSAFE_SETSPEED_CMD = 0x25` y `CSAFE_SETGRADE_CMD = 0x28`.
+  - Optimizado paquete de Treadmill Data a **19 bytes exactos** (`0x058C`) eliminando el problema de paquetes truncados (MTU 20B).
+  - Corregida velocidad en reposo para reportar estrictamente `0.00 km/h` cuando el tapiz está detenido o en modo idle.
+  - Implementada detención completa del tapiz en el comando `Stop` (`CSAFE_STOP_CMD` + `CSAFE_GOIDLE_CMD`).

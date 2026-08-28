@@ -6,6 +6,8 @@ BLE_FTMS_Server::BLE_FTMS_Server()
       _pDevInfoService(nullptr),
       _pFeatureChar(nullptr),
       _pTreadmillDataChar(nullptr),
+      _pSpeedRangeChar(nullptr),
+      _pInclineRangeChar(nullptr),
       _pControlPointChar(nullptr),
       _pStatusChar(nullptr),
       _clientConnected(false),
@@ -51,14 +53,40 @@ void BLE_FTMS_Server::begin(const char* deviceName) {
     };
     _pFeatureChar->setValue(featureData, sizeof(featureData));
 
-    // 2.2 Característica: Treadmill Data (0x2ACD) - NOTIFY
+    // 2.2 Característica: Supported Speed Range (0x2AD4) - READ (6 bytes)
+    // Min Speed: 0.80 km/h (80), Max Speed: 20.00 km/h (2000), Min Step: 0.10 km/h (10)
+    _pSpeedRangeChar = _pFtmsService->createCharacteristic(
+        BLE_UUID_FTMS_SPEED_RANGE,
+        BLECharacteristic::PROPERTY_READ
+    );
+    uint8_t speedRangeData[6] = {
+        0x50, 0x00,  // Min: 80 (0.80 km/h)
+        0xD0, 0x07,  // Max: 2000 (20.00 km/h)
+        0x0A, 0x00   // Step: 10 (0.10 km/h)
+    };
+    _pSpeedRangeChar->setValue(speedRangeData, sizeof(speedRangeData));
+
+    // 2.3 Característica: Supported Inclination Range (0x2AD5) - READ (6 bytes)
+    // Min Incline: 0.0 % (0), Max Incline: 15.0 % (150), Min Step: 0.5 % (5)
+    _pInclineRangeChar = _pFtmsService->createCharacteristic(
+        BLE_UUID_FTMS_INCLINE_RANGE,
+        BLECharacteristic::PROPERTY_READ
+    );
+    uint8_t inclineRangeData[6] = {
+        0x00, 0x00,  // Min: 0 (0.0 %)
+        0x96, 0x00,  // Max: 150 (15.0 %)
+        0x05, 0x00   // Step: 5 (0.5 %)
+    };
+    _pInclineRangeChar->setValue(inclineRangeData, sizeof(inclineRangeData));
+
+    // 2.4 Característica: Treadmill Data (0x2ACD) - NOTIFY
     _pTreadmillDataChar = _pFtmsService->createCharacteristic(
         BLE_UUID_FTMS_TREADMILL_DATA,
         BLECharacteristic::PROPERTY_NOTIFY
     );
     _pTreadmillDataChar->addDescriptor(new BLE2902());
 
-    // 2.3 Característica: Fitness Machine Control Point (0x2AD9) - WRITE | INDICATE
+    // 2.5 Característica: Fitness Machine Control Point (0x2AD9) - WRITE | INDICATE
     _pControlPointChar = _pFtmsService->createCharacteristic(
         BLE_UUID_FTMS_CONTROL_POINT,
         BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_INDICATE
@@ -66,7 +94,7 @@ void BLE_FTMS_Server::begin(const char* deviceName) {
     _pControlPointChar->addDescriptor(new BLE2902());
     _pControlPointChar->setCallbacks(this);
 
-    // 2.4 Característica: Fitness Machine Status (0x2ADA) - NOTIFY
+    // 2.6 Característica: Fitness Machine Status (0x2ADA) - NOTIFY
     _pStatusChar = _pFtmsService->createCharacteristic(
         BLE_UUID_FTMS_STATUS,
         BLECharacteristic::PROPERTY_NOTIFY
@@ -96,7 +124,7 @@ void BLE_FTMS_Server::begin(const char* deviceName) {
         BLE_UUID_DEVINFO_FIRMWARE,
         BLECharacteristic::PROPERTY_READ
     );
-    pFwChar->setValue("2.0.0-CSAFE-FTMS");
+    pFwChar->setValue("2.1.0-CSAFE-FTMS");
 
     _pDevInfoService->start();
 
@@ -110,13 +138,13 @@ void BLE_FTMS_Server::begin(const char* deviceName) {
     pAdvertising->setMinPreferred(0x12);
 
     BLEDevice::startAdvertising();
-    Serial.println("[BLE-FTMS] Publicidad BLE FTMS activa. Esperando conexion de Zwift / Kinomap...");
+    Serial.println("[BLE-FTMS] Publicidad BLE FTMS activa con Rangos de Velocidad/Inclinación declarados.");
 }
 
 void BLE_FTMS_Server::onConnect(BLEServer* pServer) {
     _clientConnected = true;
     _controlGranted = false;
-    Serial.println("\n[BLE-FTMS] >>> ¡Cliente BLE Conectado! (Zwift / App de Fitness)");
+    Serial.println("\n[BLE-FTMS] >>> ¡Cliente BLE Conectado! (Zwift / Kinni / App de Fitness)");
 }
 
 void BLE_FTMS_Server::onDisconnect(BLEServer* pServer) {
@@ -127,25 +155,25 @@ void BLE_FTMS_Server::onDisconnect(BLEServer* pServer) {
 }
 
 size_t BLE_FTMS_Server::buildTreadmillDataPacket(const TreadmillTelemetry_t& telem, uint8_t* outBuf, size_t maxLen) {
-    if (outBuf == nullptr || maxLen < 30) return 0;
+    if (outBuf == nullptr || maxLen < 20) return 0;
 
     size_t idx = 0;
 
-    // 1. Bitmask de Flags (uint16_t Little-Endian)
+    // 1. Bitmask de Flags (uint16_t Little-Endian): 0x058C (19 bytes total, no se trunca en ATT MTU 20B)
     // Bit 0: More data = 0 (Instantaneous Speed presente)
-    // Bit 2: Total Distance presente = 1 (0x0004)
-    // Bit 3: Inclination & Ramp presente = 1 (0x0008)
-    // Bit 7: Expended Energy presente = 1 (0x0080)
-    // Bit 8: Heart Rate presente = 1 (0x0100)
-    // Bit 10: Elapsed Time presente = 1 (0x0400)
-    // Bit 12: Force & Power presente = 1 (0x1000)
-    // Máscara total: 0x158C
-    uint16_t flags = 0x158C;
+    // Bit 2: Total Distance presente = 1 (0x0004) -> 3 bytes
+    // Bit 3: Inclination & Ramp presente = 1 (0x0008) -> 4 bytes
+    // Bit 7: Expended Energy presente = 1 (0x0080) -> 5 bytes
+    // Bit 8: Heart Rate presente = 1 (0x0100) -> 1 byte
+    // Bit 10: Elapsed Time presente = 1 (0x0400) -> 2 bytes
+    uint16_t flags = 0x058C;
     outBuf[idx++] = (uint8_t)(flags & 0xFF);
     outBuf[idx++] = (uint8_t)((flags >> 8) & 0xFF);
 
     // 2. Instantaneous Speed (uint16_t, unidades: 0.01 km/h)
-    uint16_t speed_raw = (uint16_t)(telem.speed_kmh * 100.0f);
+    // Si la caminadora está en reposo o no está en uso/manual, forzar velocidad a 0.00 km/h
+    float effective_speed = (telem.state == CSAFE_STATE_IN_USE || telem.state == CSAFE_STATE_MANUAL) ? telem.speed_kmh : 0.0f;
+    uint16_t speed_raw = (uint16_t)(effective_speed * 100.0f);
     outBuf[idx++] = (uint8_t)(speed_raw & 0xFF);
     outBuf[idx++] = (uint8_t)((speed_raw >> 8) & 0xFF);
 
@@ -163,8 +191,7 @@ size_t BLE_FTMS_Server::buildTreadmillDataPacket(const TreadmillTelemetry_t& tel
     outBuf[idx++] = (uint8_t)(ramp_raw & 0xFF);
     outBuf[idx++] = (uint8_t)((ramp_raw >> 8) & 0xFF);
 
-    // 5. Expended Energy:
-    // Total Energy (uint16, kcal), Energy Per Hour (uint16, kcal/h), Energy Per Minute (uint8, kcal/min)
+    // 5. Expended Energy: Total (uint16 kcal), Per Hour (uint16 kcal/h), Per Minute (uint8 kcal/min)
     uint16_t total_cal = telem.calories;
     float hours_elapsed = (telem.total_time_seconds > 0) ? ((float)telem.total_time_seconds / 3600.0f) : 0.0f;
     uint16_t cal_per_hour = (hours_elapsed > 0.05f) ? (uint16_t)((float)total_cal / hours_elapsed) : (uint16_t)(total_cal * 10);
@@ -184,21 +211,13 @@ size_t BLE_FTMS_Server::buildTreadmillDataPacket(const TreadmillTelemetry_t& tel
     outBuf[idx++] = (uint8_t)(elapsed_s & 0xFF);
     outBuf[idx++] = (uint8_t)((elapsed_s >> 8) & 0xFF);
 
-    // 8. Force on Belt (sint16_t, Newtons) y Power Output (sint16_t, Watts)
-    int16_t force_raw = 0;
-    int16_t power_raw = (int16_t)telem.power_watts;
-    outBuf[idx++] = (uint8_t)(force_raw & 0xFF);
-    outBuf[idx++] = (uint8_t)((force_raw >> 8) & 0xFF);
-    outBuf[idx++] = (uint8_t)(power_raw & 0xFF);
-    outBuf[idx++] = (uint8_t)((power_raw >> 8) & 0xFF);
-
-    return idx;
+    return idx; // Exactamente 19 bytes
 }
 
 void BLE_FTMS_Server::notifyTreadmillData(const TreadmillTelemetry_t& telem) {
     if (!_clientConnected || _pTreadmillDataChar == nullptr) return;
 
-    uint8_t packet[32];
+    uint8_t packet[24];
     size_t len = buildTreadmillDataPacket(telem, packet, sizeof(packet));
 
     if (len > 0) {
@@ -226,9 +245,9 @@ void BLE_FTMS_Server::notifyStatus(uint8_t statusCode, const uint8_t* params, si
 
 void BLE_FTMS_Server::onWrite(BLECharacteristic* pCharacteristic) {
     if (pCharacteristic == _pControlPointChar) {
-        String value = pCharacteristic->getValue();
+        std::string value = pCharacteristic->getValue();
         if (value.length() > 0) {
-            handleControlPointWrite((const uint8_t*)value.c_str(), value.length());
+            handleControlPointWrite((const uint8_t*)value.data(), value.length());
         }
     }
 }

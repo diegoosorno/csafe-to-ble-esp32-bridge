@@ -80,8 +80,10 @@
 #define CSAFE_SETUSERCFG1_CMD       0x20  ///< Configuración de usuario 1
 #define CSAFE_SETUSERINFO_CMD       0x21  ///< Configurar peso y edad del usuario
 #define CSAFE_SETTARGETHR_CMD       0x22  ///< Configurar FC objetivo
-#define CSAFE_SETGRADE_CMD          0x23  ///< Establecer inclinación objetivo
-#define CSAFE_SETSPEED_CMD          0x24  ///< Establecer velocidad objetivo
+#define CSAFE_SETCALORIES_CMD       0x23  ///< Configurar calorías objetivo
+#define CSAFE_SETPROGRAM_CMD        0x24  ///< Configurar programa de entrenamiento
+#define CSAFE_SETSPEED_CMD          0x25  ///< Establecer velocidad objetivo (2 bytes + unit)
+#define CSAFE_SETGRADE_CMD          0x28  ///< Establecer inclinación objetivo (2 bytes + unit)
 
 // =============================================================================
 // Máscaras y Enums del Byte de Estado del Esclavo (Slave Status Byte)

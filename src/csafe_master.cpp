@@ -239,6 +239,9 @@ bool CSAFEMaster::parsePayload(const uint8_t* payload, size_t length) {
 
                     // La mayoría de caminadoras reportan centésimas (ej. 850 = 8.50 km/h o mph)
                     float speed_val = (float)raw_speed / 100.0f;
+                    if (_telemetry.state != CSAFE_STATE_IN_USE && _telemetry.state != CSAFE_STATE_MANUAL) {
+                        speed_val = 0.0f; // En reposo / pausa el tapiz está detenido
+                    }
                     if (unit_code == CSAFE_UNIT_MILE || unit_code == 0) {
                         _telemetry.speed_mph = speed_val;
                         _telemetry.speed_kmh = speed_val * 1.60934f;

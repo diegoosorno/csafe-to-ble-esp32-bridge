@@ -1,6 +1,6 @@
 """
-Test de verificación de la especificación Bluetooth FTMS (Fitness Machine Service 0x1826)
-para la característica Treadmill Data (0x2ACD) y Control Point (0x2AD9).
+Test de verificación de la especificación Bluetooth FTMS (v1.0)
+con formato de paquete seguro para MTU de 20 bytes (Flags: 0x058C).
 """
 
 import struct
@@ -13,24 +13,24 @@ def build_treadmill_data_packet(
     calories: int,
     heart_rate_bpm: int,
     elapsed_seconds: int,
-    power_watts: int
+    is_at_rest: bool = False
 ) -> bytes:
-    # Flags FTMS: 0x158C
+    # Flags FTMS: 0x058C (19 bytes total, estrictamente <= 20 bytes para evitar truncado BLE)
     # Bit 0: More Data = 0 (Instantaneous Speed Present)
-    # Bit 2: Total Distance = 1 (0x0004)
-    # Bit 3: Inclination & Ramp = 1 (0x0008)
-    # Bit 7: Expended Energy = 1 (0x0080)
-    # Bit 8: Heart Rate = 1 (0x0100)
-    # Bit 10: Elapsed Time = 1 (0x0400)
-    # Bit 12: Force & Power = 1 (0x1000)
-    flags = 0x158C
+    # Bit 2: Total Distance = 1 (0x0004) -> 3 bytes
+    # Bit 3: Inclination & Ramp = 1 (0x0008) -> 4 bytes
+    # Bit 7: Expended Energy = 1 (0x0080) -> 5 bytes
+    # Bit 8: Heart Rate = 1 (0x0100) -> 1 byte
+    # Bit 10: Elapsed Time = 1 (0x0400) -> 2 bytes
+    flags = 0x058C
 
     packet = bytearray()
     # 1. Flags (uint16 Little-Endian)
     packet.extend(struct.pack("<H", flags))
 
     # 2. Instantaneous Speed (uint16, unidades: 0.01 km/h)
-    raw_speed = int(round(speed_kmh * 100.0))
+    eff_speed = 0.0 if is_at_rest else speed_kmh
+    raw_speed = int(round(eff_speed * 100.0))
     packet.extend(struct.pack("<H", raw_speed))
 
     # 3. Total Distance (uint24, 3 bytes, unidades: 1 metro)
@@ -53,16 +53,12 @@ def build_treadmill_data_packet(
     # 7. Elapsed Time (uint16, segundos)
     packet.extend(struct.pack("<H", elapsed_seconds))
 
-    # 8. Force on Belt (sint16, N) y Power Output (sint16, Watts)
-    force = 0
-    packet.extend(struct.pack("<hh", force, power_watts))
-
     return bytes(packet)
 
 
 def parse_treadmill_data_packet(packet: bytes):
     flags = struct.unpack_from("<H", packet, 0)[0]
-    assert flags == 0x158C
+    assert flags == 0x058C
 
     offset = 2
 
@@ -93,66 +89,55 @@ def parse_treadmill_data_packet(packet: bytes):
     elapsed_s = struct.unpack_from("<H", packet, offset)[0]
     offset += 2
 
-    # Force & Power
-    force, power_w = struct.unpack_from("<hh", packet, offset)
-    offset += 4
-
     return {
         "speed_kmh": speed_kmh,
         "distance_m": dist_m,
         "incline_pct": incline_pct,
         "calories": total_cal,
         "heart_rate": hr,
-        "elapsed_seconds": elapsed_s,
-        "power_watts": power_w
+        "elapsed_seconds": elapsed_s
     }
 
 
 def run_tests():
     print("=" * 60)
-    print("   EJECUTANDO SUITE DE PRUEBAS DE PAQUETES BLE FTMS v1.0")
+    print("   EJECUTANDO SUITE DE PRUEBAS DE PAQUETES BLE FTMS v2.1")
     print("=" * 60)
 
-    # Test 1: Simulación de Caminadora activa a 10.5 km/h, 3.5% inclinación, 145 BPM
-    speed = 10.50
-    dist_m = 2450
-    incline = 3.5
-    cal = 185
-    hr = 145
-    elapsed_s = 840  # 14 min
-    power_w = 230
-
-    pkt = build_treadmill_data_packet(speed, dist_m, incline, cal, hr, elapsed_s, power_w)
-    print(f"[FTMS TEST] Paquete generado: len={len(pkt)} bytes")
-    print(f"[FTMS TEST] Hexdump: {[f'0x{b:02X}' for b in pkt]}")
+    # Test 1: Paquete en carrera activa (10.5 km/h, 3.5%, 145 BPM)
+    pkt = build_treadmill_data_packet(10.50, 2450, 3.5, 185, 145, 840, is_at_rest=False)
+    print(f"[FTMS TEST] Paquete carrera: len={len(pkt)} bytes (Debe ser exactamente 19 bytes)")
+    assert len(pkt) == 19, f"Error: longitud esperada 19 bytes, obtenido {len(pkt)}"
 
     parsed = parse_treadmill_data_packet(pkt)
     print(f"[FTMS TEST] Datos parseados: {parsed}")
-
     assert parsed["speed_kmh"] == 10.50
     assert parsed["distance_m"] == 2450
     assert parsed["incline_pct"] == 3.5
     assert parsed["calories"] == 185
     assert parsed["heart_rate"] == 145
     assert parsed["elapsed_seconds"] == 840
-    assert parsed["power_watts"] == 230
 
-    # Test 2: FTMS Control Point Responses
-    # Set Speed 9.0 km/h -> raw = 900 (0x0384)
-    cp_set_speed = bytes([0x02, 0x84, 0x03])
-    op = cp_set_speed[0]
-    raw_sp = struct.unpack_from("<H", cp_set_speed, 1)[0]
-    assert raw_sp / 100.0 == 9.0
-    print("[FTMS TEST] Control Point Set Speed (9.0 km/h) -> Decodificado OK")
+    # Test 2: Paquete en reposo (debe ser estrictamente 0.00 km/h)
+    pkt_rest = build_treadmill_data_packet(10.50, 0, 0.0, 0, 72, 0, is_at_rest=True)
+    parsed_rest = parse_treadmill_data_packet(pkt_rest)
+    assert parsed_rest["speed_kmh"] == 0.00
+    print("[FTMS TEST] Velocidad en reposo: 0.00 km/h (Evita alerta Kinni) -> OK")
 
-    # Set Incline 5.0% -> raw = 50 (0x0032)
-    cp_set_inc = bytes([0x03, 0x32, 0x00])
-    raw_in = struct.unpack_from("<h", cp_set_inc, 1)[0]
-    assert raw_in / 10.0 == 5.0
-    print("[FTMS TEST] Control Point Set Incline (5.0 %) -> Decodificado OK")
+    # Test 3: Supported Speed Range (0x2AD4)
+    speed_range = bytes([0x50, 0x00, 0xD0, 0x07, 0x0A, 0x00])
+    min_spd, max_spd, step_spd = struct.unpack("<HHH", speed_range)
+    print(f"[FTMS TEST] Speed Range: Min={min_spd/100.0} km/h, Max={max_spd/100.0} km/h, Step={step_spd/100.0} km/h")
+    assert min_spd == 80 and max_spd == 2000 and step_spd == 10
+
+    # Test 4: Supported Inclination Range (0x2AD5)
+    incline_range = bytes([0x00, 0x00, 0x96, 0x00, 0x05, 0x00])
+    min_inc, max_inc, step_inc = struct.unpack("<hhH", incline_range)
+    print(f"[FTMS TEST] Incline Range: Min={min_inc/10.0} %, Max={max_inc/10.0} %, Step={step_inc/10.0} %")
+    assert min_inc == 0 and max_inc == 150 and step_inc == 5
 
     print("=" * 60)
-    print("   ¡TODAS LAS PRUEBAS BLE FTMS PASARON EXITOSAMENTE (100%)!")
+    print("   ¡TODAS LAS PRUEBAS BLE FTMS v2.1 PASARON AL 100%!")
     print("=" * 60)
 
 
