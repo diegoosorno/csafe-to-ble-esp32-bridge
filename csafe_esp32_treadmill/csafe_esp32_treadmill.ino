@@ -182,12 +182,11 @@ class MyServerCallbacks : public BLEServerCallbacks {
 
 // =============================================================================
 // Control Point callbacks
-// CORRECCION CRITICA: usar String (Arduino), NO std::string
-// getValue() en ESP32 Core 3.x devuelve Arduino::String, no std::string
+// CORRECCION CRITICA PARA PLATFORMIO: usar std::string
 // =============================================================================
 class ControlPointCallbacks : public BLECharacteristicCallbacks {
     void onWrite(BLECharacteristic* pChar) override {
-        String val = pChar->getValue();          // <-- String, nunca std::string
+        std::string val = pChar->getValue();          // <-- std::string
         if (val.length() == 0) return;
 
         uint8_t op = (uint8_t)val[0];
