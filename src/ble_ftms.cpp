@@ -1,4 +1,6 @@
 #include "ble_ftms.h"
+#include "debug_log.h"
+#include <string>
 
 BLE_FTMS_Server::BLE_FTMS_Server()
     : _pServer(nullptr),
@@ -10,216 +12,153 @@ BLE_FTMS_Server::BLE_FTMS_Server()
       _pInclineRangeChar(nullptr),
       _pControlPointChar(nullptr),
       _pStatusChar(nullptr),
+      _cmdQueue(nullptr),
       _clientConnected(false),
       _controlGranted(false),
-      _deviceName("LifeFitness-CLST"),
-      _onSetSpeed(nullptr),
-      _onSetIncline(nullptr),
-      _onStartResume(nullptr),
-      _onStopPause(nullptr),
-      _onReset(nullptr) {
+      _strictControlCheck(false),
+      _deviceName("LifeFitness-CLST") {
 }
 
 BLE_FTMS_Server::~BLE_FTMS_Server() {
 }
 
-void BLE_FTMS_Server::begin(const char* deviceName) {
+void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName) {
+    _cmdQueue = cmdQueue;
     if (deviceName != nullptr && strlen(deviceName) > 0) {
         _deviceName = deviceName;
     }
 
-    Serial.printf("[BLE-FTMS] Inicializando servidor BLE con nombre: '%s'...\n", _deviceName.c_str());
-    BLEDevice::init(_deviceName.c_str());
+    DebugLog::printf("[BLE-FTMS] Inicializando NimBLE con nombre: '%s'...", _deviceName.c_str());
+    NimBLEDevice::init(_deviceName.c_str());
+    NimBLEDevice::setPower(9); // +9 dBm (NimBLE-Arduino 2.x usa dBm directamente)
 
-    // 1. Crear Servidor BLE
-    _pServer = BLEDevice::createServer();
+    // 1. Crear servidor NimBLE
+    _pServer = NimBLEDevice::createServer();
     _pServer->setCallbacks(this);
+    _pServer->advertiseOnDisconnect(true);
 
     // =========================================================================
-    // 2. Crear Servicio FTMS (0x1826)
+    // 2. Servicio FTMS (0x1826)
     // =========================================================================
-    _pFtmsService = _pServer->createService(BLE_UUID_FTMS_SERVICE);
+    _pFtmsService = _pServer->createService(NimBLEUUID((uint16_t)FTMS_UUID16_SERVICE));
 
-    // 2.1 Característica: Fitness Machine Feature (0x2ACC) - READ
+    // 2.1 Fitness Machine Feature (0x2ACC) - READ
     _pFeatureChar = _pFtmsService->createCharacteristic(
-        BLE_UUID_FTMS_FEATURE,
-        BLECharacteristic::PROPERTY_READ
+        NimBLEUUID((uint16_t)FTMS_UUID16_FEATURE),
+        NIMBLE_PROPERTY::READ
     );
-    // Declaración de Features: Cadence, Total Dist, Inclination, Calories, HeartRate, ElapsedTime, Power (0x0000560E)
-    // Target Setting Features: Speed Target (bit 0), Inclination Target (bit 1) -> (0x00000003)
-    uint8_t featureData[8] = {
-        0x0E, 0x56, 0x00, 0x00,  // Machine Features (uint32 Little-Endian)
-        0x03, 0x00, 0x00, 0x00   // Target Setting Features (uint32 Little-Endian)
-    };
-    _pFeatureChar->setValue(featureData, sizeof(featureData));
+    uint8_t featureData[8];
+    size_t featureLen = ftms_packet::buildFeaturePacket(featureData, sizeof(featureData));
+    _pFeatureChar->setValue(featureData, featureLen);
 
-    // 2.2 Característica: Supported Speed Range (0x2AD4) - READ (6 bytes)
-    // Min Speed: 0.80 km/h (80), Max Speed: 20.00 km/h (2000), Min Step: 0.10 km/h (10)
+    // 2.2 Supported Speed Range (0x2AD4) - READ
     _pSpeedRangeChar = _pFtmsService->createCharacteristic(
-        BLE_UUID_FTMS_SPEED_RANGE,
-        BLECharacteristic::PROPERTY_READ
+        NimBLEUUID((uint16_t)FTMS_UUID16_SPEED_RANGE),
+        NIMBLE_PROPERTY::READ
     );
-    uint8_t speedRangeData[6] = {
-        0x50, 0x00,  // Min: 80 (0.80 km/h)
-        0xD0, 0x07,  // Max: 2000 (20.00 km/h)
-        0x0A, 0x00   // Step: 10 (0.10 km/h)
-    };
-    _pSpeedRangeChar->setValue(speedRangeData, sizeof(speedRangeData));
+    uint8_t speedRangeData[6];
+    size_t speedRangeLen = ftms_packet::buildSpeedRangePacket(speedRangeData, sizeof(speedRangeData));
+    _pSpeedRangeChar->setValue(speedRangeData, speedRangeLen);
 
-    // 2.3 Característica: Supported Inclination Range (0x2AD5) - READ (6 bytes)
-    // Min Incline: 0.0 % (0), Max Incline: 15.0 % (150), Min Step: 0.5 % (5)
+    // 2.3 Supported Inclination Range (0x2AD5) - READ
     _pInclineRangeChar = _pFtmsService->createCharacteristic(
-        BLE_UUID_FTMS_INCLINE_RANGE,
-        BLECharacteristic::PROPERTY_READ
+        NimBLEUUID((uint16_t)FTMS_UUID16_INCLINE_RANGE),
+        NIMBLE_PROPERTY::READ
     );
-    uint8_t inclineRangeData[6] = {
-        0x00, 0x00,  // Min: 0 (0.0 %)
-        0x96, 0x00,  // Max: 150 (15.0 %)
-        0x05, 0x00   // Step: 5 (0.5 %)
-    };
-    _pInclineRangeChar->setValue(inclineRangeData, sizeof(inclineRangeData));
+    uint8_t inclineRangeData[6];
+    size_t inclineRangeLen = ftms_packet::buildInclineRangePacket(inclineRangeData, sizeof(inclineRangeData));
+    _pInclineRangeChar->setValue(inclineRangeData, inclineRangeLen);
 
-    // 2.4 Característica: Treadmill Data (0x2ACD) - NOTIFY
+    // 2.4 Treadmill Data (0x2ACD) - NOTIFY (NimBLE crea CCCD 0x2902 automaticamente)
     _pTreadmillDataChar = _pFtmsService->createCharacteristic(
-        BLE_UUID_FTMS_TREADMILL_DATA,
-        BLECharacteristic::PROPERTY_NOTIFY
+        NimBLEUUID((uint16_t)FTMS_UUID16_TREADMILL_DATA),
+        NIMBLE_PROPERTY::NOTIFY
     );
-    _pTreadmillDataChar->addDescriptor(new BLE2902());
 
-    // 2.5 Característica: Fitness Machine Control Point (0x2AD9) - WRITE | INDICATE
+    // 2.5 Fitness Machine Control Point (0x2AD9) - WRITE | INDICATE
     _pControlPointChar = _pFtmsService->createCharacteristic(
-        BLE_UUID_FTMS_CONTROL_POINT,
-        BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_INDICATE
+        NimBLEUUID((uint16_t)FTMS_UUID16_CONTROL_POINT),
+        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::INDICATE
     );
-    _pControlPointChar->addDescriptor(new BLE2902());
     _pControlPointChar->setCallbacks(this);
 
-    // 2.6 Característica: Fitness Machine Status (0x2ADA) - NOTIFY
+    // 2.6 Fitness Machine Status (0x2ADA) - NOTIFY
     _pStatusChar = _pFtmsService->createCharacteristic(
-        BLE_UUID_FTMS_STATUS,
-        BLECharacteristic::PROPERTY_NOTIFY
+        NimBLEUUID((uint16_t)FTMS_UUID16_STATUS),
+        NIMBLE_PROPERTY::NOTIFY
     );
-    _pStatusChar->addDescriptor(new BLE2902());
-
-    _pFtmsService->start();
 
     // =========================================================================
-    // 3. Crear Servicio Device Information (0x180A)
+    // 3. Servicio Device Information (0x180A)
     // =========================================================================
-    _pDevInfoService = _pServer->createService(BLE_UUID_DEVINFO_SERVICE);
+    _pDevInfoService = _pServer->createService(NimBLEUUID((uint16_t)DEVINFO_UUID16_SERVICE));
 
-    BLECharacteristic* pManufChar = _pDevInfoService->createCharacteristic(
-        BLE_UUID_DEVINFO_MANUFACTURER,
-        BLECharacteristic::PROPERTY_READ
-    );
-    pManufChar->setValue("Life Fitness / ESP32 Bridge");
+    _pDevInfoService->createCharacteristic(
+        NimBLEUUID((uint16_t)DEVINFO_UUID16_MANUFACTURER),
+        NIMBLE_PROPERTY::READ
+    )->setValue("Life Fitness / ESP32 Bridge");
 
-    BLECharacteristic* pModelChar = _pDevInfoService->createCharacteristic(
-        BLE_UUID_DEVINFO_MODEL,
-        BLECharacteristic::PROPERTY_READ
-    );
-    pModelChar->setValue("CLST-DMHXX-01");
+    _pDevInfoService->createCharacteristic(
+        NimBLEUUID((uint16_t)DEVINFO_UUID16_MODEL),
+        NIMBLE_PROPERTY::READ
+    )->setValue("CLST-DMHXX-01");
 
-    BLECharacteristic* pFwChar = _pDevInfoService->createCharacteristic(
-        BLE_UUID_DEVINFO_FIRMWARE,
-        BLECharacteristic::PROPERTY_READ
-    );
-    pFwChar->setValue("2.1.0-CSAFE-FTMS");
+    _pDevInfoService->createCharacteristic(
+        NimBLEUUID((uint16_t)DEVINFO_UUID16_FIRMWARE),
+        NIMBLE_PROPERTY::READ
+    )->setValue(FIRMWARE_VERSION);
 
-    _pDevInfoService->start();
+    _pServer->start();
 
     // =========================================================================
-    // 4. Iniciar Publicidad BLE (Advertising)
+    // 4. Advertising BLE conforme a Bluetooth SIG FTMS v1.0
+    //    - ADV Packet (<= 31B): Flags + UUID 0x1826 + Service Data 0x1826 (Treadmill) + Appearance
+    //    - Scan Response (<= 31B): Complete Local Name
     // =========================================================================
-    BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
-    pAdvertising->addServiceUUID(BLE_UUID_FTMS_SERVICE);
-    pAdvertising->setScanResponse(true);
-    pAdvertising->setMinPreferred(0x06); // Parámetros rápidos de conexión para iOS/Android
-    pAdvertising->setMinPreferred(0x12);
+    NimBLEAdvertising* pAdvertising = NimBLEDevice::getAdvertising();
 
-    BLEDevice::startAdvertising();
-    Serial.println("[BLE-FTMS] Publicidad BLE FTMS activa con Rangos de Velocidad/Inclinación declarados.");
+    NimBLEAdvertisementData advData;
+    advData.setFlags(0x06); // LE General Discoverable | BR/EDR Not Supported
+    advData.setCompleteServices(NimBLEUUID((uint16_t)FTMS_UUID16_SERVICE));
+
+    uint8_t svcData[3];
+    size_t svcDataLen = ftms_packet::buildAdvertisingServiceData(svcData, sizeof(svcData));
+    advData.setServiceData(
+        NimBLEUUID((uint16_t)FTMS_UUID16_SERVICE),
+        std::string(reinterpret_cast<const char*>(svcData), svcDataLen)
+    );
+    advData.setAppearance(FTMS_GAP_APPEARANCE_RUNNING);
+
+    NimBLEAdvertisementData scanRespData;
+    scanRespData.setName(_deviceName.c_str());
+
+    pAdvertising->setAdvertisementData(advData);
+    pAdvertising->setScanResponseData(scanRespData);
+    pAdvertising->enableScanResponse(true);
+    pAdvertising->start();
+
+    DebugLog::println("[BLE-FTMS] NimBLE FTMS activo (UUID 0x1826 + Service Data Treadmill 0x0001).");
 }
 
-void BLE_FTMS_Server::onConnect(BLEServer* pServer) {
+void BLE_FTMS_Server::onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) {
     _clientConnected = true;
     _controlGranted = false;
-    Serial.println("\n[BLE-FTMS] >>> ¡Cliente BLE Conectado! (Zwift / Kinni / App de Fitness)");
+    DebugLog::printf("[BLE-FTMS] >>> Cliente BLE conectado: %s",
+                     connInfo.getAddress().toString().c_str());
 }
 
-void BLE_FTMS_Server::onDisconnect(BLEServer* pServer) {
+void BLE_FTMS_Server::onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) {
     _clientConnected = false;
     _controlGranted = false;
-    Serial.println("\n[BLE-FTMS] <<< Cliente BLE Desconectado. Reiniciando publicidad...");
-    _pServer->getAdvertising()->start();
-}
-
-size_t BLE_FTMS_Server::buildTreadmillDataPacket(const TreadmillTelemetry_t& telem, uint8_t* outBuf, size_t maxLen) {
-    if (outBuf == nullptr || maxLen < 20) return 0;
-
-    size_t idx = 0;
-
-    // 1. Bitmask de Flags (uint16_t Little-Endian): 0x058C (19 bytes total, no se trunca en ATT MTU 20B)
-    // Bit 0: More data = 0 (Instantaneous Speed presente)
-    // Bit 2: Total Distance presente = 1 (0x0004) -> 3 bytes
-    // Bit 3: Inclination & Ramp presente = 1 (0x0008) -> 4 bytes
-    // Bit 7: Expended Energy presente = 1 (0x0080) -> 5 bytes
-    // Bit 8: Heart Rate presente = 1 (0x0100) -> 1 byte
-    // Bit 10: Elapsed Time presente = 1 (0x0400) -> 2 bytes
-    uint16_t flags = 0x058C;
-    outBuf[idx++] = (uint8_t)(flags & 0xFF);
-    outBuf[idx++] = (uint8_t)((flags >> 8) & 0xFF);
-
-    // 2. Instantaneous Speed (uint16_t, unidades: 0.01 km/h)
-    // Si la caminadora está en reposo o no está en uso/manual, forzar velocidad a 0.00 km/h
-    float effective_speed = (telem.state == CSAFE_STATE_IN_USE || telem.state == CSAFE_STATE_MANUAL) ? telem.speed_kmh : 0.0f;
-    uint16_t speed_raw = (uint16_t)(effective_speed * 100.0f);
-    outBuf[idx++] = (uint8_t)(speed_raw & 0xFF);
-    outBuf[idx++] = (uint8_t)((speed_raw >> 8) & 0xFF);
-
-    // 3. Total Distance (uint24_t, 3 bytes, unidades: 1 metro)
-    uint32_t dist_m = telem.distance_meters;
-    outBuf[idx++] = (uint8_t)(dist_m & 0xFF);
-    outBuf[idx++] = (uint8_t)((dist_m >> 8) & 0xFF);
-    outBuf[idx++] = (uint8_t)((dist_m >> 16) & 0xFF);
-
-    // 4. Inclination (sint16_t, unidades: 0.1 %) y Ramp Angle Setting (sint16_t, unidades: 0.1 deg)
-    int16_t inc_raw = (int16_t)(telem.incline_percent * 10.0f);
-    int16_t ramp_raw = 0;
-    outBuf[idx++] = (uint8_t)(inc_raw & 0xFF);
-    outBuf[idx++] = (uint8_t)((inc_raw >> 8) & 0xFF);
-    outBuf[idx++] = (uint8_t)(ramp_raw & 0xFF);
-    outBuf[idx++] = (uint8_t)((ramp_raw >> 8) & 0xFF);
-
-    // 5. Expended Energy: Total (uint16 kcal), Per Hour (uint16 kcal/h), Per Minute (uint8 kcal/min)
-    uint16_t total_cal = telem.calories;
-    float hours_elapsed = (telem.total_time_seconds > 0) ? ((float)telem.total_time_seconds / 3600.0f) : 0.0f;
-    uint16_t cal_per_hour = (hours_elapsed > 0.05f) ? (uint16_t)((float)total_cal / hours_elapsed) : (uint16_t)(total_cal * 10);
-    uint8_t cal_per_min = (uint8_t)(cal_per_hour / 60);
-
-    outBuf[idx++] = (uint8_t)(total_cal & 0xFF);
-    outBuf[idx++] = (uint8_t)((total_cal >> 8) & 0xFF);
-    outBuf[idx++] = (uint8_t)(cal_per_hour & 0xFF);
-    outBuf[idx++] = (uint8_t)((cal_per_hour >> 8) & 0xFF);
-    outBuf[idx++] = cal_per_min;
-
-    // 6. Heart Rate (uint8_t, BPM)
-    outBuf[idx++] = telem.heart_rate_bpm;
-
-    // 7. Elapsed Time (uint16_t, segundos)
-    uint16_t elapsed_s = (uint16_t)telem.total_time_seconds;
-    outBuf[idx++] = (uint8_t)(elapsed_s & 0xFF);
-    outBuf[idx++] = (uint8_t)((elapsed_s >> 8) & 0xFF);
-
-    return idx; // Exactamente 19 bytes
+    DebugLog::printf("[BLE-FTMS] <<< Cliente desconectado (reason=%d). Publicidad activa.", reason);
+    NimBLEDevice::startAdvertising();
 }
 
 void BLE_FTMS_Server::notifyTreadmillData(const TreadmillTelemetry_t& telem) {
     if (!_clientConnected || _pTreadmillDataChar == nullptr) return;
 
-    uint8_t packet[24];
-    size_t len = buildTreadmillDataPacket(telem, packet, sizeof(packet));
-
+    uint8_t packet[ftms_packet::TREADMILL_DATA_LEN];
+    size_t len = ftms_packet::buildTreadmillDataPacket(telem, packet, sizeof(packet));
     if (len > 0) {
         _pTreadmillDataChar->setValue(packet, len);
         _pTreadmillDataChar->notify();
@@ -234,7 +173,7 @@ void BLE_FTMS_Server::notifyStatus(uint8_t statusCode, const uint8_t* params, si
     size_t totalLen = 1;
 
     if (params != nullptr && paramLen > 0) {
-        for (size_t i = 0; i < paramLen && totalLen < sizeof(buf); i++) {
+        for (size_t i = 0; i < paramLen && totalLen < sizeof(buf); ++i) {
             buf[totalLen++] = params[i];
         }
     }
@@ -243,17 +182,18 @@ void BLE_FTMS_Server::notifyStatus(uint8_t statusCode, const uint8_t* params, si
     _pStatusChar->notify();
 }
 
-void BLE_FTMS_Server::onWrite(BLECharacteristic* pCharacteristic) {
+void BLE_FTMS_Server::onWrite(NimBLECharacteristic* pCharacteristic, NimBLEConnInfo& connInfo) {
+    (void)connInfo;
     if (pCharacteristic == _pControlPointChar) {
-        std::string value = pCharacteristic->getValue();
-        if (value.length() > 0) {
-            handleControlPointWrite((const uint8_t*)value.data(), value.length());
+        NimBLEAttValue value = pCharacteristic->getValue();
+        if (value.size() > 0) {
+            handleControlPointWrite(value.data(), value.size());
         }
     }
 }
 
 void BLE_FTMS_Server::sendControlPointResponse(uint8_t requestOpCode, uint8_t resultCode) {
-    if (_pControlPointChar == nullptr) return;
+    if (_pControlPointChar == nullptr || !_clientConnected) return;
 
     uint8_t response[3] = {
         FTMS_CP_OP_RESPONSE_CODE,
@@ -265,86 +205,126 @@ void BLE_FTMS_Server::sendControlPointResponse(uint8_t requestOpCode, uint8_t re
     _pControlPointChar->indicate();
 }
 
+void BLE_FTMS_Server::completeControlCommand(const BridgeCommand& cmd, bool success) {
+    sendControlPointResponse(
+        cmd.ftmsOpCode,
+        success ? FTMS_CP_RES_SUCCESS : FTMS_CP_RES_OPERATION_FAILED
+    );
+
+    if (!success) return;
+
+    switch (cmd.type) {
+        case BridgeCommandType::RESET:
+            notifyStatus(FTMS_STATUS_RESET);
+            break;
+        case BridgeCommandType::SET_SPEED:
+            notifyStatus(FTMS_STATUS_TARGET_SPEED_CHG, cmd.rawParam, cmd.rawParamLen);
+            break;
+        case BridgeCommandType::SET_INCLINE:
+            notifyStatus(FTMS_STATUS_TARGET_INCLINE_CHG, cmd.rawParam, cmd.rawParamLen);
+            break;
+        case BridgeCommandType::START_RESUME:
+            notifyStatus(FTMS_STATUS_STARTED_OR_RESUMED);
+            break;
+        case BridgeCommandType::STOP:
+        case BridgeCommandType::PAUSE: {
+            uint8_t stopParam = (cmd.type == BridgeCommandType::PAUSE) ? 0x02 : 0x01;
+            notifyStatus(FTMS_STATUS_STOPPED_OR_PAUSED, &stopParam, 1);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
 void BLE_FTMS_Server::handleControlPointWrite(const uint8_t* data, size_t len) {
     if (data == nullptr || len == 0) return;
 
     uint8_t opCode = data[0];
-    Serial.printf("[BLE-FTMS] Control Point comando recibido: 0x%02X (len=%zu)\n", opCode, len);
+
+    if (opCode == FTMS_CP_OP_REQUEST_CONTROL) {
+        _controlGranted = true;
+        sendControlPointResponse(opCode, FTMS_CP_RES_SUCCESS);
+        return;
+    }
+
+    if (_strictControlCheck && !_controlGranted) {
+        sendControlPointResponse(opCode, FTMS_CP_RES_CONTROL_NOT_PERM);
+        return;
+    }
+
+    if (_cmdQueue == nullptr) {
+        sendControlPointResponse(opCode, FTMS_CP_RES_OPERATION_FAILED);
+        return;
+    }
+
+    BridgeCommand cmd = {};
+    cmd.ftmsOpCode = opCode;
 
     switch (opCode) {
-        case FTMS_CP_OP_REQUEST_CONTROL: {
-            _controlGranted = true;
-            Serial.println("[BLE-FTMS] Control otorgado a la aplicacion.");
-            sendControlPointResponse(opCode, FTMS_CP_RES_SUCCESS);
+        case FTMS_CP_OP_RESET:
+            cmd.type = BridgeCommandType::RESET;
             break;
-        }
-
-        case FTMS_CP_OP_RESET: {
-            bool ok = true;
-            if (_onReset) ok = _onReset();
-            sendControlPointResponse(opCode, ok ? FTMS_CP_RES_SUCCESS : FTMS_CP_RES_OPERATION_FAILED);
-            notifyStatus(FTMS_STATUS_RESET);
-            break;
-        }
 
         case FTMS_CP_OP_SET_TARGET_SPEED: {
-            if (len >= 3) {
-                uint16_t raw_speed = data[1] | (data[2] << 8);
-                float speed_kmh = (float)raw_speed / 100.0f;
-                Serial.printf("[BLE-FTMS] App solicita velocidad objetivo: %.2f km/h\n", speed_kmh);
-
-                bool ok = true;
-                if (_onSetSpeed) ok = _onSetSpeed(speed_kmh);
-                sendControlPointResponse(opCode, ok ? FTMS_CP_RES_SUCCESS : FTMS_CP_RES_OPERATION_FAILED);
-                
-                uint8_t speedParams[2] = { data[1], data[2] };
-                notifyStatus(FTMS_STATUS_SPEED_CHANGED, speedParams, 2);
-            } else {
+            if (len < 3) {
                 sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
+                return;
             }
+            uint16_t raw_speed = (uint16_t)data[1] | ((uint16_t)data[2] << 8);
+            float speed_kmh = (float)raw_speed / 100.0f;
+            if (!ftms_packet::isSpeedTargetValid(speed_kmh)) {
+                sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
+                return;
+            }
+            cmd.type = BridgeCommandType::SET_SPEED;
+            cmd.value = speed_kmh;
+            cmd.rawParam[0] = data[1];
+            cmd.rawParam[1] = data[2];
+            cmd.rawParamLen = 2;
             break;
         }
 
         case FTMS_CP_OP_SET_TARGET_INCLINE: {
-            if (len >= 3) {
-                int16_t raw_incline = (int16_t)(data[1] | (data[2] << 8));
-                float incline_pct = (float)raw_incline / 10.0f;
-                Serial.printf("[BLE-FTMS] App solicita inclinacion objetivo: %.1f %%\n", incline_pct);
-
-                bool ok = true;
-                if (_onSetIncline) ok = _onSetIncline(incline_pct);
-                sendControlPointResponse(opCode, ok ? FTMS_CP_RES_SUCCESS : FTMS_CP_RES_OPERATION_FAILED);
-
-                uint8_t incParams[2] = { data[1], data[2] };
-                notifyStatus(FTMS_STATUS_INCLINE_CHANGED, incParams, 2);
-            } else {
+            if (len < 3) {
                 sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
+                return;
             }
+            int16_t raw_incline = (int16_t)((uint16_t)data[1] | ((uint16_t)data[2] << 8));
+            float incline_pct = (float)raw_incline / 10.0f;
+            if (!ftms_packet::isInclineTargetValid(incline_pct)) {
+                sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
+                return;
+            }
+            cmd.type = BridgeCommandType::SET_INCLINE;
+            cmd.value = incline_pct;
+            cmd.rawParam[0] = data[1];
+            cmd.rawParam[1] = data[2];
+            cmd.rawParamLen = 2;
             break;
         }
 
-        case FTMS_CP_OP_START_OR_RESUME: {
-            Serial.println("[BLE-FTMS] App solicita Iniciar / Reanudar entrenamiento.");
-            bool ok = true;
-            if (_onStartResume) ok = _onStartResume();
-            sendControlPointResponse(opCode, ok ? FTMS_CP_RES_SUCCESS : FTMS_CP_RES_OPERATION_FAILED);
+        case FTMS_CP_OP_START_OR_RESUME:
+            cmd.type = BridgeCommandType::START_RESUME;
             break;
-        }
 
         case FTMS_CP_OP_STOP_OR_PAUSE: {
-            uint8_t pause_flag = (len >= 2) ? data[1] : 0x01; // 0x01 = Stop, 0x02 = Pause
-            Serial.printf("[BLE-FTMS] App solicita %s.\n", (pause_flag == 0x02) ? "PAUSA" : "DETENCION");
-            bool ok = true;
-            if (_onStopPause) ok = _onStopPause(pause_flag == 0x02);
-            sendControlPointResponse(opCode, ok ? FTMS_CP_RES_SUCCESS : FTMS_CP_RES_OPERATION_FAILED);
-            notifyStatus(FTMS_STATUS_STOPPED_BY_USER);
+            uint8_t flag = (len >= 2) ? data[1] : 0x01; // 0x01 = Stop, 0x02 = Pause
+            if (flag != 0x01 && flag != 0x02) {
+                sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
+                return;
+            }
+            cmd.type = (flag == 0x02) ? BridgeCommandType::PAUSE : BridgeCommandType::STOP;
             break;
         }
 
-        default: {
-            Serial.printf("[BLE-FTMS] Comando no soportado: 0x%02X\n", opCode);
+        default:
             sendControlPointResponse(opCode, FTMS_CP_RES_NOT_SUPPORTED);
-            break;
-        }
+            return;
+    }
+
+    // Encolar sin bloquear la tarea del stack BLE (Core 0)
+    if (xQueueSend(_cmdQueue, &cmd, 0) != pdTRUE) {
+        sendControlPointResponse(opCode, FTMS_CP_RES_OPERATION_FAILED);
     }
 }

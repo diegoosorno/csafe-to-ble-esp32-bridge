@@ -1,0 +1,7 @@
+{
+  "name": "protocol",
+  "version": "3.0.0",
+  "description": "Portable FitLinxx CSAFE and Bluetooth SIG FTMS v1.0 binary codec",
+  "platforms": "*",
+  "frameworks": "*"
+}

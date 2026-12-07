@@ -2,7 +2,7 @@
 
 **Proyecto:** Pasarela de Comunicación CSAFE a BLE FTMS para Caminadora CLST-DMHXX-01  
 **Dispositivo:** ESP32 WROOM-32 + Transceptor MAX3232  
-**Última Actualización:** 2026-08-26 (Versión 2.0.0 - Soporte Completo BLE FTMS)  
+**Última Actualización:** 2026-12-06 (Versión 3.1.0 - PlatformIO + NimBLE 2.x + Wi-Fi Debug/OTA)  
 
 ---
 
@@ -18,6 +18,8 @@
 | **Fase 6** | Integración del Firmware Principal ESP32 (CSAFE $\leftrightarrow$ BLE FTMS Bridge) | ✅ **Completado** |
 | **Fase 7** | Adaptación y Creación de Sketches Arduino IDE y PlatformIO | ✅ **Completado** |
 | **Fase 8** | Verificación de Software y Pruebas Unitarias FTMS / CSAFE | ✅ **Completado** |
+| **Fase 9** | Consolidación PlatformIO, NimBLE 2.x, FreeRTOS Queue, FitLinxx Units y Simulador | ✅ **Completado** |
+| **Fase 10** | Debug Remoto por Wi-Fi (Consola Web, Telnet, mDNS, OTA y NVS) | ✅ **Completado** |
 
 ---
 
@@ -59,3 +61,15 @@
   - Optimizado paquete de Treadmill Data a **19 bytes exactos** (`0x058C`) eliminando el problema de paquetes truncados (MTU 20B).
   - Corregida velocidad en reposo para reportar estrictamente `0.00 km/h` cuando el tapiz está detenido o en modo idle.
   - Implementada detención completa del tapiz en el comando `Stop` (`CSAFE_STOP_CMD` + `CSAFE_GOIDLE_CMD`).
+
+### Fase 9: Arquitectura Robusta PlatformIO v3.0
+- [x] **T9.1:** Adoptar PlatformIO como única fuente de verdad (retirado `.ino` duplicado, fijada plataforma `espressif32 @ ~6.9.0` y `NimBLE-Arduino @ ^2.1.0`, habilitado `esp32_exception_decoder`).
+- [x] **T9.2:** Extraer codec puro C++ en `lib/protocol/` (`csafe_codec` y `ftms_packet`) con protección de buffer en `decodeFrame()` y decodificación estándar FitLinxx de especificadores de unidad (`0x10..0x12`, `0x21..0x25`, `0x30..0x32`, `0x4A..0x4C`).
+- [x] **T9.3:** Migrar servidor BLE a **NimBLE-Arduino 2.x**, añadir **Advertising Service Data (`0x1826`, Treadmill `0x0001`)** + GAP Appearance `0x0440`, alinear `0x2ACC` (`0x0000160C`) y corregir opcodes de `0x2ADA`.
+- [x] **T9.4:** Desacoplar `onWrite` (Core 0) de `UART2` (Core 1) mediante cola FreeRTOS (`BridgeCommand`), eliminar `RESET` bloqueante en handshake e incorporar CLI `debug hex on|off`, `info` y simulador integrado (`sim on|off`).
+- [x] **T9.5:** Añadir suite de pruebas unitarias Unity C++ reales (`test/test_protocol/test_main.cpp`) para `pio test -e native` y actualizar pruebas Python.
+
+### Fase 10: Debug Remoto por Wi-Fi y OTA (v3.1.0)
+- [x] **T10.1:** Crear logger unificado thread-safe con buffer circular en RAM (`include/debug_log.h`, `src/debug_log.cpp`).
+- [x] **T10.2:** Implementar `WiFiDebugServer` (`include/wifi_debug.h`, `src/wifi_debug.cpp`) con Consola Web (`http://lifefitness-bridge.local`), Telnet (puerto 23), ArduinoOTA, mDNS y almacenamiento de credenciales en NVS (`Preferences`).
+- [x] **T10.3:** Configurar tabla de particiones `min_spiffs.csv` (1.9 MB OTA) y entorno `esp32dev_ota` en `platformio.ini`, unificando el CLI entre USB, Web y Telnet.

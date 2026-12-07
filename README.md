@@ -1,46 +1,56 @@
 # Puente CSAFE a BLE FTMS para Caminadora Life Fitness (CLST-DMHXX-01)
 
-Proyecto de ingeniería para conectar un microcontrolador **ESP32 WROOM-32** a la caminadora **Life Fitness CLST-DMHXX-01** a través de sus puertos RJ45 **P9/P10** usando el protocolo **CSAFE** y un transceptor **MAX3232**, convirtiendo la caminadora en un dispositivo inteligente inalámbrico compatible con el estándar Bluetooth SIG **Fitness Machine Service (FTMS v1.0)**.
+Proyecto de ingeniería sobre **PlatformIO + ESP32 WROOM-32 + NimBLE-Arduino** para conectar la caminadora **Life Fitness CLST-DMHXX-01** a través de sus puertos RJ45 **P9/P10** (estándar **FitLinxx CSAFE** + transceptor **MAX3232**) y exponerla de forma inalámbrica como un dispositivo Bluetooth SIG **Fitness Machine Service (FTMS v1.0)**.
 
-Compatible de forma nativa con:
-- 🚴 **Zwift (Running / Treadmill mode)**
-- 🏃 **Kinomap**
-- 🗺️ **Rouvy / FulGaz / Peloton**
-- ⌚ **Garmin / Wahoo Fitness / Apple Watch**
+Compatible con:
+- **Zwift (Running / Treadmill)**
+- **Kinni / Kinomap**
+- **Rouvy / FulGaz / Peloton**
+- **Garmin / Wahoo Fitness / Apple Watch**
 
 ---
 
-## 📁 Estructura del Repositorio
+## Arquitectura del Repositorio (PlatformIO v3.1)
 
-```
-├── docs/
-│   ├── requerimientos.md       # Requerimientos funcionales (CSAFE + BLE FTMS) y seguridad
-│   ├── especificaciones.md     # Especificación técnica del protocolo CSAFE y perfil GATT BLE FTMS
-│   ├── tareas.md               # Hoja de ruta y checklist de tareas del proyecto (100% completado)
-│   ├── diagrama_conexion.md    # Diagrama de pines, esquemáticos y correspondencia de colores RJ45
-│   └── lista_componentes.md    # Lista de materiales (BOM) y justificación técnica
+```text
+├── platformio.ini                   # Entornos esp32dev, esp32dev_ota (Wi-Fi OTA) y native (Unity C++)
+├── lib/
+│   └── protocol/                    # Codec C++ puro (portable entre ESP32 y tests en PC)
+│       ├── csafe_protocol.h         # Comandos, estados y especificadores de unidad FitLinxx
+│       ├── csafe_codec.h/.cpp       # Framing, byte-stuffing 0xF3, XOR, parser con límite seguro
+│       └── ftms_packet.h/.cpp       # Paquete Treadmill Data (19B), Features, Rangos y Adv Data
 ├── include/
-│   ├── csafe_protocol.h        # Definiciones de comandos, enums, estados y estructuras CSAFE
-│   ├── csafe_master.h          # Declaración de la clase controladora CSAFEMaster
-│   └── ble_ftms.h              # Servidor BLE FTMS (GATT 0x1826, 0x2ACD, 0x2ACC, 0x2AD9, 0x2ADA)
+│   ├── bridge_commands.h            # Comandos para la cola FreeRTOS (BLE Core 0 -> UART2 Core 1)
+│   ├── debug_log.h                  # Logger unificado thread-safe (USB + buffer circular Web/Telnet)
+│   ├── wifi_debug.h                 # Servidor Wi-Fi Debug (Web UI, Telnet, mDNS, OTA, NVS)
+│   ├── wifi_secrets.example.h       # Plantilla opcional de credenciales Wi-Fi (wifi_secrets.h ignorado)
+│   ├── csafe_master.h               # Driver UART2 RS-232 + sniffer hexadecimal en vivo
+│   ├── ble_ftms.h                   # Servidor NimBLE FTMS (0x1826, 0x2ACC..0x2ADA)
+│   └── treadmill_simulator.h        # Simulador físico integrado para pruebas sin caminadora
 ├── src/
-│   ├── csafe_master.cpp        # Driver CSAFE (framing, byte-stuffing 0xF3, checksum XOR, polling)
-│   ├── ble_ftms.cpp            # Implementación BLE FTMS y control bidireccional desde apps
-│   └── main.cpp                # Firmware principal (Puente CSAFE <-> BLE FTMS + USB CLI)
-├── csafe_esp32_treadmill/
-│   └── csafe_esp32_treadmill.ino # Sketch autocontenido para compilación directa en Arduino IDE
+│   ├── debug_log.cpp
+│   ├── wifi_debug.cpp
+│   ├── csafe_master.cpp
+│   ├── ble_ftms.cpp
+│   ├── treadmill_simulator.cpp
+│   └── main.cpp                     # Orquestador FreeRTOS + puente CSAFE<->BLE + Wi-Fi Debug + CLI
 ├── test/
-│   ├── test_csafe.py           # Pruebas unitarias del protocolo CSAFE (100% Passed)
-│   └── test_ftms.py            # Pruebas unitarias de paquetes binarios BLE FTMS (100% Passed)
-├── platformio.ini              # Archivo de configuración para PlatformIO / VS Code
-└── README.md                   # Esta guía
+│   ├── test_protocol/test_main.cpp  # Pruebas unitarias Unity en C++ contra lib/protocol
+│   ├── test_csafe.py                # Pruebas rápidas del protocolo CSAFE en Python
+│   └── test_ftms.py                 # Pruebas rápidas de paquetes BLE FTMS en Python
+└── docs/
+    ├── requerimientos.md            # Requerimientos funcionales y seguridad eléctrica
+    ├── especificaciones.md          # Especificación CSAFE (FitLinxx) y perfil GATT BLE FTMS
+    ├── tareas.md                    # Hoja de ruta e historial de hitos
+    ├── diagrama_conexion.md         # Pinout ESP32 <-> MAX3232 <-> RJ45 P9/P10
+    └── lista_componentes.md         # BOM y análisis de corriente
 ```
 
 ---
 
-## ⚡ Conexión Rápida de Hardware
+## Conexión Rápida de Hardware
 
-```
+```text
 ESP32 (3.3V TTL)           MAX3232 Board             Puerto RJ45 Caminadora (P9/P10)
 -----------------         ----------------           -------------------------------
 3V3               ------> VCC
@@ -53,29 +63,58 @@ GPIO17 (TX2)      ------> RXD (T1IN TTL)
 ```
 
 > [!CAUTION]
-> **Seguridad Eléctrica:** El Pin 5 del conector RJ45 de la caminadora está limitado a **85 mA**. El ESP32 consume picos de más de 200 mA al encender o transmitir. **Alimente el ESP32 siempre por su puerto USB** y una únicamente la masa (**GND**) con el Pin 7 del RJ45.
+> **Seguridad Eléctrica:** El Pin 5 del puerto RJ45 está limitado a **85 mA**. El ESP32 consume picos >200 mA al usar BLE. **Alimenta el ESP32 siempre por USB** y conecta únicamente la masa común (**GND**) al Pin 7 del RJ45.
 
 ---
 
-## 📱 Conexión con Zwift / Kinomap
+## Compilación, Carga y Pruebas con PlatformIO
 
-1. Enciende la caminadora y conecta el ESP32 por USB.
-2. Abre **Zwift** (en PC, Mac, iPad o Android).
-3. Ve a la pantalla de **Dispositivos Emparejados (Paired Devices)** $\rightarrow$ **Run (Correr)**.
-4. Selecciona **Treadmill / Footpod** $\rightarrow$ Verás el dispositivo **`LifeFitness-CLST`**.
-5. ¡Listo! La velocidad, inclinación, cadencia, distancia y ritmo cardíaco de tu Life Fitness se transmitirán en tiempo real a tu avatar en el juego.
+1. Abre esta carpeta en **VS Code** con la extensión **PlatformIO IDE**.
+2. Conecta el ESP32 por USB y ejecuta:
+   ```bash
+   # Compilar firmware (ESP32 + NimBLE-Arduino)
+   pio run -e esp32dev
+
+   # Subir por USB y abrir Monitor Serie (115200 bps con decodificador de excepciones)
+   pio run -e esp32dev -t upload -t monitor
+
+   # Subir futuras actualizaciones por Wi-Fi (OTA, sin desconectar el ESP32 de la caminadora)
+   pio run -e esp32dev_ota -t upload
+
+   # Ver logs en vivo por Wi-Fi (Telnet) desde VS Code
+   pio device monitor --port socket://lifefitness-bridge.local:23
+
+   # Ejecutar pruebas unitarias reales en C++ (requiere GCC/MinGW en PATH)
+   pio test -e native
+
+   # Ejecutar pruebas de protocolo en Python
+   python test/test_csafe.py
+   python test/test_ftms.py
+   ```
 
 ---
 
-## 🚀 Cómo Cargar el Firmware
+## Debug Remoto por Wi-Fi (Consola Web + Telnet + OTA)
 
-### Opción 1: Con PlatformIO (VS Code)
-1. Abre esta carpeta en **VS Code**.
-2. Conecta el ESP32 por USB.
-3. Haz clic en **Build** y luego en **Upload**.
-4. Abre el Serial Monitor a **115200 baudios**.
+1. Conecta el ESP32 una primera vez por USB, sube el firmware y escribe en el Monitor Serie:
+   ```text
+   wifi set "TuRedWiFi" "TuPassword"
+   ```
+   *(Las credenciales quedan guardadas en la memoria flash NVS del ESP32; no necesitas recompilar. También puedes preconfigurarlas en `include/wifi_secrets.h` usando [wifi_secrets.example.h](include/wifi_secrets.example.h)).*
+2. Lleva el ESP32 a la caminadora con un **cargador USB de 5V (1A o 2A)**.
+3. Desde tu PC o celular en otra habitación abre:
+   - **Consola Web en vivo:** `http://lifefitness-bridge.local` (o `http://<IP>` mostrada por `wifi status`).
+   - **Telnet en vivo:** `pio device monitor --port socket://lifefitness-bridge.local:23`.
+   - **Actualización OTA:** `pio run -e esp32dev_ota -t upload`.
 
-### Opción 2: Con Arduino IDE
-1. Abre [`csafe_esp32_treadmill/csafe_esp32_treadmill.ino`](file:///c:/Users/ieyo/Documents/antigravity/valiant-carson/csafe_esp32_treadmill/csafe_esp32_treadmill.ino) en Arduino IDE.
-2. Selecciona la placa **ESP32 Dev Module**.
-3. Carga el programa y abre el Monitor Serie a **115200 baudios**.
+---
+
+## Diagnóstico y Simulador por Consola (USB / Web / Telnet)
+
+Desde cualquiera de las tres consolas puedes usar:
+- `info` — Estado de NimBLE, Wi-Fi, enlace CSAFE, unidades detectadas en la consola y RAM libre.
+- `debug hex on` / `debug hex off` — Muestra en vivo las tramas crudas TX/RX en hexadecimal.
+- `wifi status` / `wifi set "SSID" "PASS"` / `wifi on` / `wifi off` / `wifi clear` — Gestión de Wi-Fi Debug y OTA.
+- `sim on` / `sim off` — Activa el **simulador integrado** para probar **Zwift / Kinni / Kinomap** en escritorio sin estar conectado a la caminadora.
+- `speed 8.5` / `incline 3.5` / `sim hr 145` — Ajusta parámetros manualmente o en modo simulador.
+- `ping`, `poll`, `json`, `inuse`, `idle`, `stop`, `reset`, `help`.
