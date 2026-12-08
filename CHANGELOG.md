@@ -6,6 +6,12 @@ Repositorio oficial: [diegoosorno/csafe-to-ble-esp32-bridge](https://github.com/
 
 ---
 
+## [3.2.1] - 2026-12-08
+### Corregido
+- Corregido el enlace a `CHANGELOG.md` dentro de la Web UI para apuntar a la rama `master` del repositorio en GitHub.
+
+---
+
 ## [3.2.0] - 2026-12-08
 ### Añadido
 - **Web UI enriquecida (`src/wifi_debug.cpp`):**

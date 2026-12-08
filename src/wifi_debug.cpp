@@ -103,6 +103,12 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   </summary>
   <div class="cl-body">
     <div>
+      <div class="cl-ver">v3.2.1 <span>2026-12-08</span></div>
+      <ul>
+        <li>Corregido enlace a <code>CHANGELOG.md</code> en GitHub apuntando a la rama <code>master</code>.</li>
+      </ul>
+    </div>
+    <div>
       <div class="cl-ver">v3.2.0 <span>2026-12-08</span></div>
       <ul>
         <li>Web UI mejorada con badge de versi&oacute;n, desplegable de Changelog y enlace directo a GitHub.</li>
@@ -141,7 +147,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       </ul>
     </div>
     <div>
-      <a class="gh-link" href="https://github.com/diegoosorno/csafe-to-ble-esp32-bridge/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Ver CHANGELOG.md completo en GitHub &#8599;</a>
+      <a class="gh-link" href="https://github.com/diegoosorno/csafe-to-ble-esp32-bridge/blob/master/CHANGELOG.md" target="_blank" rel="noopener">Ver CHANGELOG.md completo en GitHub &#8599;</a>
     </div>
   </div>
 </details>
