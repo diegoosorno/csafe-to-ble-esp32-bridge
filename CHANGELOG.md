@@ -6,6 +6,12 @@ Repositorio oficial: [diegoosorno/csafe-to-ble-esp32-bridge](https://github.com/
 
 ---
 
+## [3.3.1] - 2026-12-08
+### Corregido
+- Ampliado el buffer de serialización de `buildWebHardwareJSON()` (`960` → `1280` bytes) en `src/main.cpp` para evitar el truncado al final de `/api/hardware`.
+
+---
+
 ## [3.3.0] - 2026-12-08
 ### Añadido
 - **Servicio BLE RSC (`0x1814` — Running Speed and Cadence / Footpod)** en paralelo a FTMS (`0x1826`):

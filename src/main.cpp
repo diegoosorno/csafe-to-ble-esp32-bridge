@@ -287,7 +287,7 @@ String buildWebTelemetryJSON() {
 // =============================================================================
 String buildWebHardwareJSON() {
     const TreadmillHardwareInfo_t& hw = csafe.getHardwareInfo();
-    char buf[960];
+    char buf[1280];
     snprintf(buf, sizeof(buf),
         "{\"treadmill\":{"
         "\"probed\":%s,"

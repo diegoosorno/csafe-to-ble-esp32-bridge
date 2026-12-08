@@ -116,6 +116,12 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   </summary>
   <div class="cl-body">
     <div>
+      <div class="cl-ver">v3.3.1 <span>2026-12-08</span></div>
+      <ul>
+        <li>Ampliado buffer JSON de <code>/api/hardware</code> (960 &rarr; 1280 bytes) para evitar truncado de <code>ble_services</code>.</li>
+      </ul>
+    </div>
+    <div>
       <div class="cl-ver">v3.3.0 <span>2026-12-08</span></div>
       <ul>
         <li>Nuevo servicio <strong>BLE RSC (<code>0x1814</code> &ndash; Running Speed &amp; Cadence / Footpod)</strong> en paralelo a FTMS para relojes Garmin/Coros/Suunto/Polar y apps como WorkOutDoors.</li>
