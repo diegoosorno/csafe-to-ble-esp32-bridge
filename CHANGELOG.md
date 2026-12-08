@@ -6,6 +6,17 @@ Repositorio oficial: [diegoosorno/csafe-to-ble-esp32-bridge](https://github.com/
 
 ---
 
+## [3.6.0] - 2026-12-08
+### Añadido
+- **Nuevo modo FTMS `ftms control incline` (`FtmsControlMode::INCLINE_ONLY`):**
+  - Verificado en vivo byte a byte en **Life Fitness CLST-DMHXX-01 (`v1.90`)** que al iniciar la sesión vía CSAFE (`Start` + `Intro` → estado **`IN_USE 0x05`**), el comando **`SETGRADE (0x28, unidad 0x4C + 0x80)`** mueve la inclinación física en tiempo real mientras caminas/corres (`0.0% → 2.0% → 0.0%`), mientras `SETSPEED (0x25)` solo se acepta como preajuste en `IDLE` y `0x87`/`0x86`/`0x82`/`0x81` no detienen el motor.
+  - `0x2ACC` declara honestamente **`Target Settings = 0x00000002`** (`speedTarget=false`, `inclineTarget=true`), permitiendo que **Zwift, Kinni, Kinomap y Rouvy** controlen automáticamente la pendiente real de la caminadora.
+  - `0x2AD9` Control Point acepta `Request Control (0x00)` y `Set Target Incline (0x03)`, respondiendo `0x02 NOT_SUPPORTED` a velocidad/start/stop/pause/reset para evitar *timeouts* CSAFE y no sacar a la consola del estado `IN_USE (0x05)`.
+- **Selector persistente de 3 modos en NVS (`ftms control off|incline|on` y `ftms status`):** `off` (solo telemetría), `incline` (telemetría + inclinación automática real en CLST) y `on`/`full` (control completo para simulador `sim on`).
+- Campo `"ftms_mode"` en `/api/telemetry` y `/api/hardware`, badge diferenciado en la Web UI (`FTMS: Inclinacion`) y prueba unitaria en `test/test_protocol/test_main.cpp`.
+
+---
+
 ## [3.5.0] - 2026-12-08
 ### Añadido
 - **Superficie Bluetooth SIG FTMS v1.0 completa (7/7 características) para Kinni:**

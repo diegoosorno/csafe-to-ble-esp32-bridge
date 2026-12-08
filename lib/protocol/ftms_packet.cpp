@@ -29,12 +29,23 @@ inline void writeU32LE(uint8_t* buf, size_t& idx, uint32_t v) {
 
 } // namespace
 
-size_t buildFeaturePacket(uint8_t* outBuf, size_t maxLen, bool controlEnabled) {
+size_t buildFeaturePacket(uint8_t* outBuf, size_t maxLen, FtmsControlMode mode) {
     if (outBuf == nullptr || maxLen < 8) return 0;
+    uint32_t targetMask = TARGET_FEATURES_NONE;
+    if (mode == FtmsControlMode::INCLINE_ONLY) {
+        targetMask = TARGET_FEATURES_INCLINE;
+    } else if (mode == FtmsControlMode::FULL) {
+        targetMask = TARGET_FEATURES_MASK;
+    }
     size_t idx = 0;
     writeU32LE(outBuf, idx, MACHINE_FEATURES_MASK);
-    writeU32LE(outBuf, idx, controlEnabled ? TARGET_FEATURES_MASK : TARGET_FEATURES_NONE);
+    writeU32LE(outBuf, idx, targetMask);
     return idx;
+}
+
+size_t buildFeaturePacket(uint8_t* outBuf, size_t maxLen, bool controlEnabled) {
+    return buildFeaturePacket(outBuf, maxLen,
+                              controlEnabled ? FtmsControlMode::FULL : FtmsControlMode::READ_ONLY);
 }
 
 size_t buildSpeedRangePacket(uint8_t* outBuf, size_t maxLen) {

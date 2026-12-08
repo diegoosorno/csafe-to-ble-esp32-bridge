@@ -2,7 +2,7 @@
 
 **Proyecto:** Pasarela de Comunicación CSAFE a BLE FTMS para Caminadora CLST-DMHXX-01  
 **Dispositivo:** ESP32 WROOM-32 + Transceptor MAX3232  
-**Última Actualización:** 2026-12-08 (Versión 3.5.0 - Conformidad Completa Bluetooth SIG FTMS v1.0 y Kinni)  
+**Última Actualización:** 2026-12-08 (Versión 3.6.0 - Modo FTMS Solo Inclinación Automática en Vivo para Life Fitness CLST `IN_USE`)  
 
 ---
 
@@ -24,6 +24,7 @@
 | **Fase 12** | Servicio BLE RSC (`0x1814`) + Panel de Información del Hardware y Capabilities CSAFE (`v3.3.0`) | ✅ **Completado** |
 | **Fase 13** | Secuencia Atómica FitLinxx (`SETUSERINFO 0x2B` + NVS) y ACK `+0x80` en Escrituras CSAFE (`v3.4.0`–`v3.4.1`) | ✅ **Completado** |
 | **Fase 14** | Conformidad Completa Bluetooth SIG FTMS v1.0 (`0x2AD3`, `0x2ADA` autónomo, `0x2ACD` limpio, Control Point estricto) y Simulador Kinni (`v3.5.0`) | ✅ **Completado** |
+| **Fase 15** | Mapeo HEX Completo en Vivo (`IN_USE` vs `MANUAL`) y Modo FTMS Solo Inclinación Automática (`ftms control incline`, `v3.6.0`) | ✅ **Completado** |
 
 ---
 
@@ -99,3 +100,7 @@
 - [x] **T14.1:** Añadir característica **`0x2AD3` Training Status** (`READ | NOTIFY`) y eventos autónomos en **`0x2ADA` Machine Status** con separación de `15 ms` tras `0x2AD9`.
 - [x] **T14.2:** Limpiar telemetría en reposo (`0x2ACD` y `0x2A53`, sin fuga de `00:30:00` ni falso `0.80 km/h` pre-Intro), calcular **Ramp Angle** real y aplicar sentinels `0xFFFF`/`0xFF` en tasa calórica.
 - [x] **T14.3:** Activar verificación estricta de `Request Control (0x00)`, alinear modo Solo-Lectura (`0x02 NOT_SUPPORTED` en `0x2AD9`) y adaptar `TreadmillSimulator` para superar el 100% del **Kinni FTMS Checker** en modo `sim on` + `ftms control on`.
+
+### Fase 15: Control Real de Inclinación en Vivo CLST (`v3.6.0`)
+- [x] **T15.1:** Verificación HEX en vivo de `SETGRADE (0x28, 0x4C+0x80)` en `IN_USE (0x05)` (`0.0% → 2.0% → 0.0%`), `SETSPEED (0x25, 0x31+0x80)` como preajuste en `IDLE` y comportamiento real de `0x87`/`0x86`/`0x82`/`0x81`.
+- [x] **T15.2:** Implementar `FtmsControlMode` de 3 estados en NVS (`off | incline | full`), exponiendo `0x2ACC = 0x00000002` en modo `incline` con soporte en Web UI y pruebas unitarias.

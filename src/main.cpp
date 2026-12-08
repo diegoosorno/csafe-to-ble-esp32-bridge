@@ -43,8 +43,8 @@ unsigned long lastOdometerRefresh  = 0;
 bool          hwInfoQueriedOnce    = false;
 
 // Prototipos
-bool loadFtmsControlEnabled();
-void saveFtmsControlEnabled(bool enabled);
+ftms_packet::FtmsControlMode loadFtmsControlMode();
+void saveFtmsControlMode(ftms_packet::FtmsControlMode mode);
 void loadUserProfile(uint16_t& weight_kg, uint8_t& age, uint8_t& gender);
 void saveUserProfile(uint16_t weight_kg, uint8_t age, uint8_t gender);
 void processBleCommandQueue();
@@ -91,9 +91,9 @@ void setup() {
     DebugLog::printf("[INIT] Perfil usuario CSAFE: %u kg, %u anos, %s",
                      (unsigned int)uWeight, (unsigned int)uAge, (uGender == 2) ? "F" : "M");
 
-    // 3. Inicializa servidor NimBLE FTMS (por defecto modo Telemetria Solo-Lectura para Life Fitness CLST)
-    bool ftmsControl = loadFtmsControlEnabled();
-    ftmsServer.begin(bleCmdQueue, BLE_DEVICE_NAME, ftmsControl);
+    // 3. Inicializa servidor NimBLE FTMS (modos NVS: off | incline | full)
+    ftms_packet::FtmsControlMode ftmsMode = loadFtmsControlMode();
+    ftmsServer.begin(bleCmdQueue, BLE_DEVICE_NAME, ftmsMode);
 
     // 4. Inicializa servicio Wi-Fi Debug (Web UI + Telnet + mDNS + OTA) sin bloquear
     wifiDebug.setHardwareBuilder([]() -> String { return buildWebHardwareJSON(); });
@@ -166,9 +166,15 @@ bool executeBridgeCommand(const BridgeCommand& cmd) {
             return csafe.setTargetSpeed(cmd.value);
         }
 
-        case BridgeCommandType::SET_INCLINE:
-            DebugLog::printf("[PUENTE] SetIncline -> %.1f %% via CSAFE", cmd.value);
+        case BridgeCommandType::SET_INCLINE: {
+            const TreadmillTelemetry_t& t = csafe.getTelemetry();
+            DebugLog::printf("[PUENTE] SetIncline -> %.1f %% via CSAFE (St:%s)",
+                             cmd.value, t.state_str ? t.state_str : "?");
+            if (t.state == CSAFE_STATE_MANUAL || t.state == CSAFE_STATE_OFFLINE) {
+                DebugLog::println("[PUENTE] Aviso: en MANUAL/OFFLINE (Quick Start) la CLST ignora elevacion; usa Start+Intro (IN_USE).");
+            }
             return csafe.setTargetIncline(cmd.value);
+        }
 
         case BridgeCommandType::START_RESUME:
             DebugLog::println("[PUENTE] Start/Resume -> Secuencia CSAFE GOINUSE");
@@ -271,14 +277,15 @@ String buildWebTelemetryJSON() {
     if (base.endsWith("}")) {
         base.remove(base.length() - 1);
     }
-    char extra[256];
+    char extra[288];
     snprintf(extra, sizeof(extra),
-             ",\"ble_connected\":%s,\"ble_clients\":%u,\"ftms_control\":%s,\"rsc_enabled\":%s,"
+             ",\"ble_connected\":%s,\"ble_clients\":%u,\"ftms_control\":%s,\"ftms_mode\":\"%s\",\"rsc_enabled\":%s,"
              "\"wifi_connected\":%s,\"wifi_rssi\":%ld,"
              "\"free_heap\":%u,\"debug_hex\":%s,\"fw\":\"%s\"}",
              ftmsServer.isClientConnected() ? "true" : "false",
              (unsigned int)ftmsServer.getConnectedCount(),
              ftmsServer.isControlEnabled() ? "true" : "false",
+             ftms_packet::ftmsControlModeToString(ftmsServer.getControlMode()),
              ftmsServer.isRscEnabled() ? "true" : "false",
              wifiDebug.isConnected() ? "true" : "false",
              (long)wifiDebug.getRSSI(),
@@ -335,6 +342,7 @@ String buildWebHardwareJSON() {
         "\"ble_clients\":%u,"
         "\"ble_max_clients\":%u,"
         "\"ftms_control\":%s,"
+        "\"ftms_mode\":\"%s\","
         "\"rsc_enabled\":%s,"
         "\"ble_services\":[\"FTMS 0x1826 (7/7)\",\"RSC 0x1814\",\"DevInfo 0x180A\"],"
         "\"user_weight_kg\":%u,\"user_age\":%u,\"user_gender\":\"%s\""
@@ -389,6 +397,7 @@ String buildWebHardwareJSON() {
         (unsigned int)ftmsServer.getConnectedCount(),
         (unsigned int)CONFIG_BT_NIMBLE_MAX_CONNECTIONS,
         ftmsServer.isControlEnabled() ? "true" : "false",
+        ftms_packet::ftmsControlModeToString(ftmsServer.getControlMode()),
         ftmsServer.isRscEnabled() ? "true" : "false",
         (unsigned int)csafe.getUserWeightKg(),
         (unsigned int)csafe.getUserAge(),
@@ -563,13 +572,21 @@ void executeCLICommand(const String& rawInput) {
     } else if (input.equalsIgnoreCase("strict off")) {
         ftmsServer.setStrictControlCheck(false);
         DebugLog::println("[CLI] Verificacion estricta de Request Control FTMS desactivada.");
-    } else if (input.equalsIgnoreCase("ftms control on")) {
-        saveFtmsControlEnabled(true);
-        DebugLog::println("[CLI] FTMS Control Point ACTIVADO en NVS. Reiniciando ESP32...");
+    } else if (input.equalsIgnoreCase("ftms control") || input.equalsIgnoreCase("ftms status")) {
+        DebugLog::printf("[CLI] Modo FTMS activo: %s (uso: ftms control off|incline|on)",
+                         ftms_packet::ftmsControlModeToString(ftmsServer.getControlMode()));
+    } else if (input.equalsIgnoreCase("ftms control on") || input.equalsIgnoreCase("ftms control full")) {
+        saveFtmsControlMode(ftms_packet::FtmsControlMode::FULL);
+        DebugLog::println("[CLI] FTMS Control COMPLETO (velocidad+inclinacion) guardado en NVS. Reiniciando ESP32...");
+        delay(250);
+        ESP.restart();
+    } else if (input.equalsIgnoreCase("ftms control incline")) {
+        saveFtmsControlMode(ftms_packet::FtmsControlMode::INCLINE_ONLY);
+        DebugLog::println("[CLI] FTMS modo SOLO INCLINACION (0x2ACC=0x02, ideal Life Fitness CLST IN_USE) guardado en NVS. Reiniciando ESP32...");
         delay(250);
         ESP.restart();
     } else if (input.equalsIgnoreCase("ftms control off")) {
-        saveFtmsControlEnabled(false);
+        saveFtmsControlMode(ftms_packet::FtmsControlMode::READ_ONLY);
         DebugLog::println("[CLI] FTMS modo TELEMETRIA SOLO-LECTURA guardado en NVS. Reiniciando ESP32...");
         delay(250);
         ESP.restart();
@@ -638,7 +655,7 @@ void printSystemInfo() {
     DebugLog::printf(" BLE Clientes   : %u/%u (FTMS: %s | RSC: %s | Control: %s)",
                      (unsigned int)ftmsServer.getConnectedCount(),
                      (unsigned int)CONFIG_BT_NIMBLE_MAX_CONNECTIONS,
-                     ftmsServer.isControlEnabled() ? "CONTROL+TELEMETRIA" : "SOLO-LECTURA",
+                     ftms_packet::ftmsControlModeToString(ftmsServer.getControlMode()),
                      ftmsServer.isRscEnabled() ? "ON (0x1814)" : "OFF",
                      ftmsServer.isControlGranted() ? "SI" : "NO");
     DebugLog::printf(" Wi-Fi Debug    : %s (IP: %s | http://%s.local | RSSI: %ld dBm)",
@@ -671,7 +688,7 @@ void printHelpMenu() {
     DebugLog::println("  speed <kmh> / incline <%>- Control manual");
     DebugLog::println("  debug hex on|off         - Sniffer crudo TX/RX en hexadecimal");
     DebugLog::println("  sim on|off / sim hr <bpm>- Simulador interno para Zwift/Kinni");
-    DebugLog::println("  ftms control on|off      - Alterna FTMS Solo-Lectura / Control Point (NVS)");
+    DebugLog::println("  ftms control off|incline|on - Modo FTMS (Solo-Lectura / Solo Inclinacion / Completo)");
     DebugLog::println("  user set <kg> [edad] [M|F] - Guarda perfil de usuario CSAFE (SETUSERINFO 0x2B)");
     DebugLog::println("  reboot                   - Reinicia el ESP32");
     DebugLog::println("  wifi set \"SSID\" \"PASS\"   - Guarda Wi-Fi en NVS y conecta");
@@ -679,18 +696,35 @@ void printHelpMenu() {
     DebugLog::println("------------------------------------------------------------");
 }
 
-bool loadFtmsControlEnabled() {
+ftms_packet::FtmsControlMode loadFtmsControlMode() {
     Preferences prefs;
     prefs.begin("ftms_cfg", true);
-    bool enabled = prefs.getBool("ctrl", false);
+    uint8_t modeVal = 255;
+    if (prefs.isKey("mode")) {
+        modeVal = prefs.getUChar("mode", (uint8_t)ftms_packet::FtmsControlMode::INCLINE_ONLY);
+    } else if (prefs.isKey("ctrl")) {
+        bool legacyCtrl = prefs.getBool("ctrl", false);
+        modeVal = legacyCtrl ? (uint8_t)ftms_packet::FtmsControlMode::FULL
+                             : (uint8_t)ftms_packet::FtmsControlMode::READ_ONLY;
+    } else {
+        modeVal = (uint8_t)ftms_packet::FtmsControlMode::INCLINE_ONLY;
+    }
     prefs.end();
-    return enabled;
+
+    if (modeVal == (uint8_t)ftms_packet::FtmsControlMode::INCLINE_ONLY) {
+        return ftms_packet::FtmsControlMode::INCLINE_ONLY;
+    }
+    if (modeVal == (uint8_t)ftms_packet::FtmsControlMode::FULL) {
+        return ftms_packet::FtmsControlMode::FULL;
+    }
+    return ftms_packet::FtmsControlMode::READ_ONLY;
 }
 
-void saveFtmsControlEnabled(bool enabled) {
+void saveFtmsControlMode(ftms_packet::FtmsControlMode mode) {
     Preferences prefs;
     prefs.begin("ftms_cfg", false);
-    prefs.putBool("ctrl", enabled);
+    prefs.putUChar("mode", (uint8_t)mode);
+    prefs.putBool("ctrl", mode != ftms_packet::FtmsControlMode::READ_ONLY);
     prefs.end();
 }
 

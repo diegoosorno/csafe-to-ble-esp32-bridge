@@ -10,11 +10,14 @@ Pasarela inalámbrica sobre **PlatformIO + ESP32 WROOM-32 + NimBLE-Arduino 2.x**
 
 ---
 
-## Características Principales (`v3.5.0`)
+## Características Principales (`v3.6.0`)
 
 - **Superficie Bluetooth SIG FTMS v1.0 completa (7/7 características) + RSC (`0x1814`) en paralelo:** expone `0x2ACC`, `0x2ACD`, `0x2AD3` (*Training Status*), `0x2AD4`, `0x2AD5`, `0x2AD9` y `0x2ADA` (*Machine Status* con eventos autónomos), junto a RSC (`0x1814`), anunciando ambos servicios dentro del límite de 31 bytes a 2 Hz.
 - **Multiconexión BLE (hasta 2 dispositivos simultáneos):** permite conectar a la vez, por ejemplo, una tablet/PC (Zwift/Kinni vía FTMS) y un reloj deportivo (vía FTMS o RSC).
-- **Modo FTMS Telemetría Solo-Lectura por defecto (`ftms control off|on` en NVS):** pensado para consolas comerciales Life Fitness donde el control en marcha (`MANUAL`/`OFFLINE`) está bloqueado por seguridad UL; declara `Target Settings = 0` y responde `NOT_SUPPORTED` honestamente en `0x2AD9`, evitando avisos de peso, *timeouts* CSAFE y errores de *Cleanup* en Kinni. Con `sim on` + `ftms control on` permite validar el 100% del **Kinni FTMS Checker**.
+- **3 modos FTMS persistentes en NVS (`ftms control off|incline|on`):**
+  - `incline` (**recomendado para Life Fitness CLST real**): declara `Target Settings = 0x00000002` (*solo inclinación automática*). Al iniciar con `Start + Intro` (estado **`IN_USE 0x05`**), apps como **Zwift, Kinni, Kinomap y Rouvy** ajustan automáticamente la inclinación física en vivo (`0x28` en `0x4C + 0x80`), mientras velocidad/pausa/stop quedan en teclado físico sin *timeouts*.
+  - `off`: telemetría pura solo-lectura (`Target Settings = 0x00000000`, ideal si arrancas con *Quick Start*).
+  - `on` / `full`: control completo velocidad + inclinación (`0x00000003`, ideal para validar el 100% del **Kinni FTMS Checker** junto a `sim on`).
 - **Calibración verificada en hardware real (Life Fitness CLST v1.90):**
   - Soporta telemetría en sesiones manuales *Quick Start* (estado CSAFE `0x09 OFFLINE`).
   - Decodificación automática de unidades FitLinxx (`0x31 = 0.1 km/h`, `0x4C = 0.1%`, `0x23 = 0.01 km`).
@@ -53,7 +56,8 @@ Sondeo real obtenido vía `probe` y `hwinfo` sobre consola **Life Fitness CLST (
 | **Telemetría en vivo** | `GETSPEED (0xA5, 0x31=0.1 km/h)`, `GETGRADE (0xA8, 0x4C=0.1%)`, `GETTTIME (0xA0)`, `GETHORIZONTAL (0xA1, 0x23=0.01 km)`, `GETCALORIES (0xA3)`, `GETHRCUR (0xB0)`, `GETMETS (0xB3)`, `GETPOWER (0xB4)` | ✅ Soportado |
 | **No soportados por consola** | `GETPACE (0xA6)`, `GETCADENCE (0xA7)`, `GETVERTICAL (0xA2)`, `GETERRORCODE (0x9C)` | ❌ Omitidos/Timeout |
 | **Máquina de estados** | `GOIDLE (0x82)` → `GOHAVEID (0x83)` → `GOINUSE (0x85)` → `GOFINISHED (0x86)` → `GOIDLE (0x82)` | ✅ Soportado |
-| **Control de motor/elevación** | `SETSPEED (0x25)` / `SETGRADE (0x28)` aceptados como preajuste en `IDLE`/`HAVE_ID`, bloqueados en marcha (`MANUAL`/`OFFLINE`) por seguridad UL | ⚠️ Solo preajuste (bloqueado en marcha) |
+| **Inclinación remota (`SETGRADE 0x28`)** | Unidad estricta `0x4C` (`0.1%`) + `0x80`: **control en vivo 100% funcional en `IN_USE (0x05)`** (sesión iniciada por `Start + Intro`); ignorado en `MANUAL (0x08)` (*Quick Start*) | ✅ Funcional en vivo (`IN_USE`) |
+| **Velocidad / Parada remota** | `SETSPEED (0x25, 0x31+0x80)` aceptado solo como preajuste en `IDLE`; descartado en marcha (`IN_USE`/`MANUAL`). `0x87`/`0x86`/`0x82`/`0x81` no frenan el tapiz en marcha | ⚠️ Solo preajuste inicial |
 | **Quick Start manual** | La consola reporta estado **`0x09 (OFFLINE)`** con telemetría activa en vivo | ✅ Soportado por el puente |
 
 ---

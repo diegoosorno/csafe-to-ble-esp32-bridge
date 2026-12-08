@@ -79,8 +79,25 @@ constexpr size_t   TREADMILL_DATA_LEN       = 19;
 // Bit 9: Expended Energy (0x0200), Bit 10: Heart Rate (0x0400), Bit 12: Elapsed Time (0x1000)
 constexpr uint32_t MACHINE_FEATURES_MASK    = 0x0000160C;
 // Bit 0: Speed Target Setting, Bit 1: Inclination Target Setting
-constexpr uint32_t TARGET_FEATURES_MASK     = 0x00000003;
 constexpr uint32_t TARGET_FEATURES_NONE     = 0x00000000;
+constexpr uint32_t TARGET_FEATURES_SPEED    = 0x00000001;
+constexpr uint32_t TARGET_FEATURES_INCLINE  = 0x00000002;
+constexpr uint32_t TARGET_FEATURES_MASK     = 0x00000003;
+
+enum class FtmsControlMode : uint8_t {
+    READ_ONLY    = 0, ///< Solo telemetria (Target Settings = 0x00000000)
+    INCLINE_ONLY = 1, ///< Telemetria + Inclinacion en vivo (Target Settings = 0x00000002, ideal CLST IN_USE)
+    FULL         = 2  ///< Control completo velocidad + inclinacion (Target Settings = 0x00000003, simulador)
+};
+
+inline const char* ftmsControlModeToString(FtmsControlMode mode) {
+    switch (mode) {
+        case FtmsControlMode::INCLINE_ONLY: return "incline";
+        case FtmsControlMode::FULL:         return "full";
+        case FtmsControlMode::READ_ONLY:
+        default:                            return "off";
+    }
+}
 
 // Rangos soportados (0x2AD4 y 0x2AD5)
 constexpr uint16_t SPEED_MIN_RAW            = 80;    // 0.80 km/h (0.01 km/h)
@@ -96,6 +113,7 @@ constexpr float    SPEED_MAX_KMH            = 20.00f;
 constexpr float    INCLINE_MIN_PCT          = 0.0f;
 constexpr float    INCLINE_MAX_PCT          = 15.0f;
 
+size_t buildFeaturePacket(uint8_t* outBuf, size_t maxLen, FtmsControlMode mode);
 size_t buildFeaturePacket(uint8_t* outBuf, size_t maxLen, bool controlEnabled = true);
 size_t buildSpeedRangePacket(uint8_t* outBuf, size_t maxLen);
 size_t buildInclineRangePacket(uint8_t* outBuf, size_t maxLen);

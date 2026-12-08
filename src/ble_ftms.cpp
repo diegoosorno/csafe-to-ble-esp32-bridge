@@ -20,7 +20,7 @@ BLE_FTMS_Server::BLE_FTMS_Server()
       _cmdQueue(nullptr),
       _connectedCount(0),
       _controlGranted(false),
-      _controlEnabled(false),
+      _controlMode(ftms_packet::FtmsControlMode::READ_ONLY),
       _strictControlCheck(true),
       _advertisingPaused(false),
       _lastTrainingStatus(FTMS_TRAIN_STATUS_IDLE),
@@ -32,16 +32,23 @@ BLE_FTMS_Server::BLE_FTMS_Server()
 BLE_FTMS_Server::~BLE_FTMS_Server() {
 }
 
-void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName, bool controlEnabled) {
+void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName,
+                            ftms_packet::FtmsControlMode controlMode) {
     _cmdQueue = cmdQueue;
-    _controlEnabled = controlEnabled;
+    _controlMode = controlMode;
     if (deviceName != nullptr && strlen(deviceName) > 0) {
         _deviceName = deviceName;
     }
 
+    const char* modeLabel = "TELEMETRIA SOLO-LECTURA";
+    if (_controlMode == ftms_packet::FtmsControlMode::INCLINE_ONLY) {
+        modeLabel = "TELEMETRIA + INCLINACION AUTO (CLST)";
+    } else if (_controlMode == ftms_packet::FtmsControlMode::FULL) {
+        modeLabel = "CONTROL COMPLETO (VELOCIDAD + INCLINACION)";
+    }
+
     DebugLog::printf("[BLE-FTMS] Inicializando NimBLE '%s' (Modo: %s)...",
-                     _deviceName.c_str(),
-                     _controlEnabled ? "CONTROL+TELEMETRIA" : "TELEMETRIA SOLO-LECTURA");
+                     _deviceName.c_str(), modeLabel);
     NimBLEDevice::init(_deviceName.c_str());
     NimBLEDevice::setPower(3); // +3 dBm: mejor coexistencia Wi-Fi/HTTP + BLE estable
 
@@ -61,7 +68,7 @@ void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName, bool
         NIMBLE_PROPERTY::READ
     );
     uint8_t featureData[8];
-    size_t featureLen = ftms_packet::buildFeaturePacket(featureData, sizeof(featureData), _controlEnabled);
+    size_t featureLen = ftms_packet::buildFeaturePacket(featureData, sizeof(featureData), _controlMode);
     _pFeatureChar->setValue(featureData, featureLen);
 
     // 2.2 Treadmill Data (0x2ACD) - NOTIFY (NimBLE crea CCCD 0x2902 automaticamente)
@@ -399,10 +406,18 @@ void BLE_FTMS_Server::handleControlPointWrite(const uint8_t* data, size_t len) {
         return;
     }
 
-    // En modo Telemetria Solo-Lectura (recomendado para Life Fitness CLST real),
-    // 0x2ACC declara Target Settings = 0 y todos los comandos de control responden
-    // honestamente OP_CODE_NOT_SUPPORTED (0x02) sin enviar escrituras CSAFE a la consola.
-    if (!_controlEnabled) {
+    // En modo Telemetria Solo-Lectura (READ_ONLY), 0x2ACC declara Target Settings = 0
+    // y todos los comandos de control responden honestamente OP_CODE_NOT_SUPPORTED (0x02).
+    if (_controlMode == ftms_packet::FtmsControlMode::READ_ONLY) {
+        sendControlPointResponse(opCode, FTMS_CP_RES_NOT_SUPPORTED);
+        return;
+    }
+
+    // En modo INCLINE_ONLY (verificado en Life Fitness CLST IN_USE 0x05):
+    // solo se acepta SET_TARGET_INCLINE (0x03). Velocidad, Start, Stop, Pause y Reset
+    // responden NOT_SUPPORTED para evitar timeouts CSAFE y no sacar la sesion de IN_USE.
+    if (_controlMode == ftms_packet::FtmsControlMode::INCLINE_ONLY &&
+        opCode != FTMS_CP_OP_SET_TARGET_INCLINE) {
         sendControlPointResponse(opCode, FTMS_CP_RES_NOT_SUPPORTED);
         return;
     }

@@ -293,6 +293,12 @@ void test_ftms_features_ranges_and_advertising(void) {
                                   ((uint32_t)feat[6] << 16) | ((uint32_t)feat[7] << 24);
     TEST_ASSERT_EQUAL_HEX32(0x00000000, targetFeatReadOnly);
 
+    // Modo Solo Inclinacion (INCLINE_ONLY) => targetFeat debe ser 0x00000002
+    TEST_ASSERT_EQUAL_UINT32(8, ftms_packet::buildFeaturePacket(feat, sizeof(feat), ftms_packet::FtmsControlMode::INCLINE_ONLY));
+    uint32_t targetFeatIncline = (uint32_t)feat[4] | ((uint32_t)feat[5] << 8) |
+                                 ((uint32_t)feat[6] << 16) | ((uint32_t)feat[7] << 24);
+    TEST_ASSERT_EQUAL_HEX32(0x00000002, targetFeatIncline);
+
     uint8_t svcData[3];
     TEST_ASSERT_EQUAL_UINT32(3, ftms_packet::buildAdvertisingServiceData(svcData, sizeof(svcData)));
     TEST_ASSERT_EQUAL_HEX8(0x01, svcData[0]); // Fitness Machine Available

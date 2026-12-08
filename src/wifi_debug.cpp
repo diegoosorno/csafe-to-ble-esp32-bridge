@@ -116,6 +116,13 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   </summary>
   <div class="cl-body">
     <div>
+      <div class="cl-ver">v3.6.0 <span>2026-12-08</span></div>
+      <ul>
+        <li><strong>Nuevo modo <code>ftms control incline</code> (<code>0x2ACC = 0x00000002</code>):</strong> activa control autom&aacute;tico real de <strong>inclinaci&oacute;n en vivo</strong> en Life Fitness CLST (iniciando sesi&oacute;n con <code>Start + Intro</code> &rarr; estado <code>IN_USE 0x05</code>) para Zwift, Kinni, Kinomap y Rouvy, respondiendo <code>NOT_SUPPORTED</code> en velocidad/pausa/stop para cero <em>timeouts</em> y sin sacar la consola de <code>IN_USE</code>.</li>
+        <li>Selector persistente en NVS de 3 modos FTMS: <code>ftms control off</code> (solo telemetr&iacute;a), <code>ftms control incline</code> (inclinaci&oacute;n autom&aacute;tica CLST) y <code>ftms control on</code> (control completo para simulador).</li>
+      </ul>
+    </div>
+    <div>
       <div class="cl-ver">v3.5.0 <span>2026-12-08</span></div>
       <ul>
         <li><strong>Superficie FTMS v1.0 completa (7/7) para Kinni:</strong> nueva caracter&iacute;stica <code>0x2AD3</code> (Training Status <em>Idle / Pre-Workout / Manual / Post-Workout</em>) y eventos aut&oacute;nomos <code>0x2ADA</code> (Machine Status) en arranques/paradas f&iacute;sicas y de Control Point (con 15 ms de separaci&oacute;n tras <code>0x2AD9</code>).</li>
@@ -360,7 +367,14 @@ async function pollTelemetry(){
   setBadge('bLink', 'CSAFE: ' + (d.connected ? 'ON' : 'OFF'), d.connected ? 'ok' : 'err');
   const bleClients = (typeof d.ble_clients === 'number') ? d.ble_clients : (d.ble_connected ? 1 : 0);
   setBadge('bBle',  'BLE: ' + bleClients + '/2', bleClients > 0 ? 'ok' : '');
-  setBadge('bFtms', 'FTMS: ' + (d.ftms_control ? 'Control' : 'Telemetria'), d.ftms_control ? 'warn' : 'acc');
+  const ftmsMode = d.ftms_mode || (d.ftms_control ? 'full' : 'off');
+  if(ftmsMode === 'incline'){
+    setBadge('bFtms', 'FTMS: Inclinacion', 'ok');
+  } else if(ftmsMode === 'full'){
+    setBadge('bFtms', 'FTMS: Control Full', 'warn');
+  } else {
+    setBadge('bFtms', 'FTMS: Telemetria', 'acc');
+  }
   setBadge('bRsc',  'RSC: ' + (d.rsc_enabled === false ? 'OFF' : 'ON'), d.rsc_enabled === false ? '' : 'ok');
   setBadge('bWifi', 'RSSI: ' + (d.wifi_rssi || 0) + ' dBm', '');
   setBadge('bHeap', 'Heap: ' + Math.round((d.free_heap || 0)/1024) + ' KB', '');
@@ -378,7 +392,7 @@ async function pollTelemetry(){
   document.getElementById('vPwr').textContent = (d.power_w || 0) + ' W';
   document.getElementById('ctrlHint').textContent = (d.mode === 'sim')
     ? 'Modo SIMULADOR activo: velocidad e inclinacion responden al instante.'
-    : 'Modo CSAFE real: Start carga perfil (70kg/35); en consola CLST velocidad/inclinacion solo en HAVE_ID o teclado fisico.';
+    : 'CLST real: inicia con Start + Intro (estado IN_USE) para control real de inclinacion en vivo (velocidad y parada desde teclado fisico).';
   if(d.units){
     document.getElementById('vUnits').textContent = 'S:' + d.units.spd + ' G:' + d.units.grd + ' D:' + d.units.dst;
   }
@@ -479,7 +493,10 @@ async function pollHardware(){
   document.getElementById('hwUp').textContent = fmtUptime(br.uptime_sec || 0);
   document.getElementById('hwMac').textContent = br.wifi_mac || '--';
   document.getElementById('hwBleSvc').textContent = (br.ble_services || []).join(' + ');
-  document.getElementById('hwFtmsMode').textContent = br.ftms_control ? 'Control + Telemetria' : 'Telemetria Solo-Lectura';
+  const hwMode = br.ftms_mode || (br.ftms_control ? 'full' : 'off');
+  document.getElementById('hwFtmsMode').textContent =
+    hwMode === 'incline' ? 'Telemetria + Inclinacion Auto (CLST)' :
+    (hwMode === 'full' ? 'Control Completo (Simulador)' : 'Telemetria Solo-Lectura');
   document.getElementById('hwBleMax').textContent = (br.ble_clients || 0) + ' / ' + (br.ble_max_clients || 2);
   document.getElementById('hwUser').textContent = (br.user_weight_kg || 70) + ' kg \u2022 ' + (br.user_age || 35) + ' a\u00f1os \u2022 ' + (br.user_gender || 'M');
 
