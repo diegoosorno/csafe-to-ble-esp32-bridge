@@ -39,7 +39,7 @@ void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName, bool
                      _deviceName.c_str(),
                      _controlEnabled ? "CONTROL+TELEMETRIA" : "TELEMETRIA SOLO-LECTURA");
     NimBLEDevice::init(_deviceName.c_str());
-    NimBLEDevice::setPower(3); // +3 dBm: excelente alcance y mejor coexistencia Wi-Fi + BLE
+    NimBLEDevice::setPower(6); // +6 dBm: enlace BLE solido (evita reason=520) sin saturar Wi-Fi
 
     // 1. Crear servidor NimBLE
     _pServer = NimBLEDevice::createServer();
@@ -72,30 +72,29 @@ void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName, bool
         NIMBLE_PROPERTY::NOTIFY
     );
 
-    // 2.4 Caracteristicas de Control Remoto (solo si controlEnabled=true)
-    if (_controlEnabled) {
-        _pSpeedRangeChar = _pFtmsService->createCharacteristic(
-            NimBLEUUID((uint16_t)FTMS_UUID16_SPEED_RANGE),
-            NIMBLE_PROPERTY::READ
-        );
-        uint8_t speedRangeData[6];
-        size_t speedRangeLen = ftms_packet::buildSpeedRangePacket(speedRangeData, sizeof(speedRangeData));
-        _pSpeedRangeChar->setValue(speedRangeData, speedRangeLen);
+    // 2.4 Rangos y Control Point (siempre presentes para compatibilidad con Kinni y cache GATT de Android;
+    //     en modo solo-lectura 0x2ACC anuncia Target Settings=0 y SetSpeed/SetIncline responden NOT_SUPPORTED)
+    _pSpeedRangeChar = _pFtmsService->createCharacteristic(
+        NimBLEUUID((uint16_t)FTMS_UUID16_SPEED_RANGE),
+        NIMBLE_PROPERTY::READ
+    );
+    uint8_t speedRangeData[6];
+    size_t speedRangeLen = ftms_packet::buildSpeedRangePacket(speedRangeData, sizeof(speedRangeData));
+    _pSpeedRangeChar->setValue(speedRangeData, speedRangeLen);
 
-        _pInclineRangeChar = _pFtmsService->createCharacteristic(
-            NimBLEUUID((uint16_t)FTMS_UUID16_INCLINE_RANGE),
-            NIMBLE_PROPERTY::READ
-        );
-        uint8_t inclineRangeData[6];
-        size_t inclineRangeLen = ftms_packet::buildInclineRangePacket(inclineRangeData, sizeof(inclineRangeData));
-        _pInclineRangeChar->setValue(inclineRangeData, inclineRangeLen);
+    _pInclineRangeChar = _pFtmsService->createCharacteristic(
+        NimBLEUUID((uint16_t)FTMS_UUID16_INCLINE_RANGE),
+        NIMBLE_PROPERTY::READ
+    );
+    uint8_t inclineRangeData[6];
+    size_t inclineRangeLen = ftms_packet::buildInclineRangePacket(inclineRangeData, sizeof(inclineRangeData));
+    _pInclineRangeChar->setValue(inclineRangeData, inclineRangeLen);
 
-        _pControlPointChar = _pFtmsService->createCharacteristic(
-            NimBLEUUID((uint16_t)FTMS_UUID16_CONTROL_POINT),
-            NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::INDICATE
-        );
-        _pControlPointChar->setCallbacks(this);
-    }
+    _pControlPointChar = _pFtmsService->createCharacteristic(
+        NimBLEUUID((uint16_t)FTMS_UUID16_CONTROL_POINT),
+        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::INDICATE
+    );
+    _pControlPointChar->setCallbacks(this);
 
     // =========================================================================
     // 3. Servicio RSC (0x1814 - Running Speed and Cadence / Footpod)
@@ -344,6 +343,10 @@ void BLE_FTMS_Server::handleControlPointWrite(const uint8_t* data, size_t len) {
             break;
 
         case FTMS_CP_OP_SET_TARGET_SPEED: {
+            if (!_controlEnabled) {
+                sendControlPointResponse(opCode, FTMS_CP_RES_NOT_SUPPORTED);
+                return;
+            }
             if (len < 3) {
                 sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
                 return;
@@ -363,6 +366,10 @@ void BLE_FTMS_Server::handleControlPointWrite(const uint8_t* data, size_t len) {
         }
 
         case FTMS_CP_OP_SET_TARGET_INCLINE: {
+            if (!_controlEnabled) {
+                sendControlPointResponse(opCode, FTMS_CP_RES_NOT_SUPPORTED);
+                return;
+            }
             if (len < 3) {
                 sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
                 return;

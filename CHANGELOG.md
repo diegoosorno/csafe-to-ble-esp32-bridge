@@ -6,6 +6,13 @@ Repositorio oficial: [diegoosorno/csafe-to-ble-esp32-bridge](https://github.com/
 
 ---
 
+## [3.3.2] - 2026-12-08
+### Corregido
+- **Compatibilidad de conexión con Kinni:** las características FTMS `0x2AD4` (Speed Range), `0x2AD5` (Incline Range) y `0x2AD9` (Control Point) se mantienen siempre expuestas en la tabla GATT incluso en modo Telemetría Solo-Lectura (`ftms_control=false`), aceptando `Request Control`/`Start`/`Stop` y respondiendo `NOT_SUPPORTED (0x02)` a `SetSpeed`/`SetIncline` en coherencia con `0x2ACC`.
+- **Estabilidad del enlace BLE:** potencia NimBLE ajustada de `+3 dBm` a `+6 dBm` para evitar desconexiones por *Supervision Timeout* (`reason=520`).
+
+---
+
 ## [3.3.1] - 2026-12-08
 ### Corregido
 - Ampliado el buffer de serialización de `buildWebHardwareJSON()` (`960` → `1280` bytes) en `src/main.cpp` para evitar el truncado al final de `/api/hardware`.

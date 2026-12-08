@@ -116,6 +116,13 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   </summary>
   <div class="cl-body">
     <div>
+      <div class="cl-ver">v3.3.2 <span>2026-12-08</span></div>
+      <ul>
+        <li>Restauradas caracter&iacute;sticas <code>0x2AD4</code>/<code>0x2AD5</code>/<code>0x2AD9</code> en modo Telemetr&iacute;a para compatibilidad con Kinni (respondiendo <code>NOT_SUPPORTED</code> en velocidad/inclinaci&oacute;n).</li>
+        <li>Potencia BLE ajustada a <code>+6 dBm</code> para evitar desconexiones por <code>reason=520</code>.</li>
+      </ul>
+    </div>
+    <div>
       <div class="cl-ver">v3.3.1 <span>2026-12-08</span></div>
       <ul>
         <li>Ampliado buffer JSON de <code>/api/hardware</code> (960 &rarr; 1280 bytes) para evitar truncado de <code>ble_services</code>.</li>
