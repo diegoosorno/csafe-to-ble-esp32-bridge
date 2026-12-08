@@ -6,6 +6,13 @@ Repositorio oficial: [diegoosorno/csafe-to-ble-esp32-bridge](https://github.com/
 
 ---
 
+## [3.4.1] - 2026-12-08
+### Corregido
+- **Prioridad inmediata de botones en la Web UI (`src/wifi_debug.cpp`):** reemplazados los tres `setInterval` paralelos por un único bucle HTTP secuencial (`pollLoop`) con `AbortController`; al pulsar `Start`, `Pause`, `STOP` o las flechas, se cancela cualquier *poll* en vuelo para que `POST /api/cmd` llegue de inmediato al `WebServer` mono-hilo del ESP32.
+- **Evitar relanzar `goInUse()` en `OFFLINE (0x09)` (`src/main.cpp`):** `SET_SPEED` desde BLE ya no intenta enviar `goInUse()` si la caminadora está corriendo en modo *Quick Start* (`OFFLINE`).
+
+---
+
 ## [3.4.0] - 2026-12-08
 ### Añadido
 - **Secuencia atómica de arranque FitLinxx (`CSAFEMaster::goInUse()`):** ejecuta `GOIDLE (0x82)` → `GOHAVEID (0x83)` → **`SETUSERINFO (0x2B + 0x80)`** → `GOINUSE (0x85)` en `<300 ms` directamente en UART2, enviando el peso en kg (`0x27`), edad y género para evitar el aviso de peso manual en la consola Life Fitness CLST.

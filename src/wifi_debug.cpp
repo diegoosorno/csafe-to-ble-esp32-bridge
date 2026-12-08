@@ -116,6 +116,13 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   </summary>
   <div class="cl-body">
     <div>
+      <div class="cl-ver">v3.4.1 <span>2026-12-08</span></div>
+      <ul>
+        <li>Polling HTTP 100% secuencial en Web UI con prioridad inmediata para botones (<code>AbortController</code> cancela polls en curso al pulsar Start/Pause/STOP/flechas).</li>
+        <li>Evitado relanzar <code>goInUse()</code> en <code>SET_SPEED</code> BLE cuando la consola ya est&aacute; en <code>OFFLINE (0x09)</code>.</li>
+      </ul>
+    </div>
+    <div>
       <div class="cl-ver">v3.4.0 <span>2026-12-08</span></div>
       <ul>
         <li>Secuencia at&oacute;mica <code>goInUse()</code> (&lt;300 ms): <code>GOIDLE &rarr; GOHAVEID &rarr; SETUSERINFO (0x2B+0x80) &rarr; GOINUSE</code> (default <code>70 kg, 35 a&ntilde;os, M</code>, editable con <code>user set</code> en NVS).</li>
@@ -304,9 +311,10 @@ const logEl = document.getElementById('logbox');
 let firstLoad = true;
 let curSpeed = 0.0;
 let curIncline = 0.0;
-let telemBusy = false;
-let logsBusy = false;
-let hwBusy = false;
+let cmdInFlight = 0;
+let pollAbort = null;
+let wantHwRefresh = true;
+let lastHwFetchMs = 0;
 
 function setBadge(id, text, cls){
   const el = document.getElementById(id);
@@ -314,82 +322,94 @@ function setBadge(id, text, cls){
   el.className = 'badge ' + (cls || '');
 }
 
-async function pollTelemetry(){
-  if(telemBusy) return;
-  telemBusy = true;
+async function fetchBgJson(url, timeoutMs){
+  if(cmdInFlight > 0) return null;
+  const ctrl = new AbortController();
+  pollAbort = ctrl;
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs || 6000);
   try{
-    const r = await fetch('/api/telemetry');
-    if(!r.ok) return;
-    const d = await r.json();
-    curSpeed = Number(d.speed_kmh || 0);
-    curIncline = Number(d.incline_pct || 0);
-    if(d.fw){
-      setBadge('bFw', 'v' + d.fw, 'acc');
-      document.getElementById('clTitle').textContent = 'Changelog \u2014 v' + d.fw;
-    }
-    setBadge('bMode', 'Modo: ' + (d.mode || '').toUpperCase(), d.mode==='sim' ? 'warn' : '');
-    setBadge('bLink', 'CSAFE: ' + (d.connected ? 'ON' : 'OFF'), d.connected ? 'ok' : 'err');
-    const bleClients = (typeof d.ble_clients === 'number') ? d.ble_clients : (d.ble_connected ? 1 : 0);
-    setBadge('bBle',  'BLE: ' + bleClients + '/2', bleClients > 0 ? 'ok' : '');
-    setBadge('bFtms', 'FTMS: ' + (d.ftms_control ? 'Control' : 'Telemetria'), d.ftms_control ? 'warn' : 'acc');
-    setBadge('bRsc',  'RSC: ' + (d.rsc_enabled === false ? 'OFF' : 'ON'), d.rsc_enabled === false ? '' : 'ok');
-    setBadge('bWifi', 'RSSI: ' + (d.wifi_rssi || 0) + ' dBm', '');
-    setBadge('bHeap', 'Heap: ' + Math.round((d.free_heap || 0)/1024) + ' KB', '');
-    document.getElementById('vSpd').textContent = curSpeed.toFixed(2) + ' km/h';
-    document.getElementById('vSpdMph').textContent = (d.speed_mph || 0).toFixed(2) + ' mph';
-    document.getElementById('vInc').textContent = curIncline.toFixed(1) + ' %';
-    document.getElementById('cSpd').textContent = curSpeed.toFixed(1);
-    document.getElementById('cInc').textContent = curIncline.toFixed(1) + '%';
-    document.getElementById('vState').textContent = (d.state || '--') + ' (prev:' + (d.prev || '--') + ')';
-    document.getElementById('vDst').textContent = (d.distance_km || 0).toFixed(2) + ' km';
-    document.getElementById('vDstM').textContent = (d.distance_m || 0) + ' m';
-    document.getElementById('vTim').textContent = d.time || '00:00:00';
-    document.getElementById('vCal').textContent = (d.calories || 0) + ' kcal';
-    document.getElementById('vHr').textContent = (d.heart_rate || 0) + ' bpm';
-    document.getElementById('vPwr').textContent = (d.power_w || 0) + ' W';
-    document.getElementById('ctrlHint').textContent = (d.mode === 'sim')
-      ? 'Modo SIMULADOR activo: velocidad e inclinacion responden al instante.'
-      : 'Modo CSAFE real: Start/Stop activos; velocidad/inclinacion dependen del firmware de consola.';
-    if(d.units){
-      document.getElementById('vUnits').textContent = 'S:' + d.units.spd + ' G:' + d.units.grd + ' D:' + d.units.dst;
-    }
-    document.getElementById('vPkts').textContent = 'RX:' + (d.rx_pkts||0) + ' ERR:' + (d.chk_errs||0) + ' TO:' + (d.timeouts||0);
-  }catch(e){}
-  finally{ telemBusy = false; }
+    const r = await fetch(url, { signal: ctrl.signal });
+    if(!r.ok) return null;
+    return await r.json();
+  }catch(e){
+    return null;
+  }finally{
+    clearTimeout(timer);
+    if(pollAbort === ctrl) pollAbort = null;
+  }
+}
+
+async function pollTelemetry(){
+  const d = await fetchBgJson('/api/telemetry', 6000);
+  if(!d) return;
+  curSpeed = Number(d.speed_kmh || 0);
+  curIncline = Number(d.incline_pct || 0);
+  if(d.fw){
+    setBadge('bFw', 'v' + d.fw, 'acc');
+    document.getElementById('clTitle').textContent = 'Changelog \u2014 v' + d.fw;
+  }
+  setBadge('bMode', 'Modo: ' + (d.mode || '').toUpperCase(), d.mode==='sim' ? 'warn' : '');
+  setBadge('bLink', 'CSAFE: ' + (d.connected ? 'ON' : 'OFF'), d.connected ? 'ok' : 'err');
+  const bleClients = (typeof d.ble_clients === 'number') ? d.ble_clients : (d.ble_connected ? 1 : 0);
+  setBadge('bBle',  'BLE: ' + bleClients + '/2', bleClients > 0 ? 'ok' : '');
+  setBadge('bFtms', 'FTMS: ' + (d.ftms_control ? 'Control' : 'Telemetria'), d.ftms_control ? 'warn' : 'acc');
+  setBadge('bRsc',  'RSC: ' + (d.rsc_enabled === false ? 'OFF' : 'ON'), d.rsc_enabled === false ? '' : 'ok');
+  setBadge('bWifi', 'RSSI: ' + (d.wifi_rssi || 0) + ' dBm', '');
+  setBadge('bHeap', 'Heap: ' + Math.round((d.free_heap || 0)/1024) + ' KB', '');
+  document.getElementById('vSpd').textContent = curSpeed.toFixed(2) + ' km/h';
+  document.getElementById('vSpdMph').textContent = (d.speed_mph || 0).toFixed(2) + ' mph';
+  document.getElementById('vInc').textContent = curIncline.toFixed(1) + ' %';
+  document.getElementById('cSpd').textContent = curSpeed.toFixed(1);
+  document.getElementById('cInc').textContent = curIncline.toFixed(1) + '%';
+  document.getElementById('vState').textContent = (d.state || '--') + ' (prev:' + (d.prev || '--') + ')';
+  document.getElementById('vDst').textContent = (d.distance_km || 0).toFixed(2) + ' km';
+  document.getElementById('vDstM').textContent = (d.distance_m || 0) + ' m';
+  document.getElementById('vTim').textContent = d.time || '00:00:00';
+  document.getElementById('vCal').textContent = (d.calories || 0) + ' kcal';
+  document.getElementById('vHr').textContent = (d.heart_rate || 0) + ' bpm';
+  document.getElementById('vPwr').textContent = (d.power_w || 0) + ' W';
+  document.getElementById('ctrlHint').textContent = (d.mode === 'sim')
+    ? 'Modo SIMULADOR activo: velocidad e inclinacion responden al instante.'
+    : 'Modo CSAFE real: Start carga perfil (70kg/35); en consola CLST velocidad/inclinacion solo en HAVE_ID o teclado fisico.';
+  if(d.units){
+    document.getElementById('vUnits').textContent = 'S:' + d.units.spd + ' G:' + d.units.grd + ' D:' + d.units.dst;
+  }
+  document.getElementById('vPkts').textContent = 'RX:' + (d.rx_pkts||0) + ' ERR:' + (d.chk_errs||0) + ' TO:' + (d.timeouts||0);
 }
 
 async function pollLogs(){
-  if(logsBusy) return;
-  logsBusy = true;
-  try{
-    const r = await fetch('/api/logs?since=' + logSeq);
-    if(!r.ok) return;
-    const d = await r.json();
-    if(firstLoad){ logEl.textContent = ''; firstLoad = false; }
-    if(d.lines && d.lines.length){
-      const atBottom = (logEl.scrollTop + logEl.clientHeight) >= (logEl.scrollHeight - 25);
-      logEl.textContent += d.lines.join('\n') + '\n';
-      if(logEl.textContent.length > 35000){
-        logEl.textContent = logEl.textContent.slice(-25000);
-      }
-      if(atBottom) logEl.scrollTop = logEl.scrollHeight;
+  const d = await fetchBgJson('/api/logs?since=' + logSeq, 6000);
+  if(!d) return;
+  if(firstLoad){ logEl.textContent = ''; firstLoad = false; }
+  if(d.lines && d.lines.length){
+    const atBottom = (logEl.scrollTop + logEl.clientHeight) >= (logEl.scrollHeight - 25);
+    logEl.textContent += d.lines.join('\n') + '\n';
+    if(logEl.textContent.length > 35000){
+      logEl.textContent = logEl.textContent.slice(-25000);
     }
-    if(typeof d.next === 'number') logSeq = d.next;
-  }catch(e){}
-  finally{ logsBusy = false; }
+    if(atBottom) logEl.scrollTop = logEl.scrollHeight;
+  }
+  if(typeof d.next === 'number') logSeq = d.next;
 }
 
 async function sendCmd(cmd){
   if(!cmd) return;
   const fb = document.getElementById('cmdFeedback');
   if(fb) fb.textContent = 'Enviando: ' + cmd + ' ...';
+  cmdInFlight++;
+  if(pollAbort){
+    try{ pollAbort.abort(); }catch(e){}
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
   try{
-    const r = await fetch('/api/cmd?c=' + encodeURIComponent(cmd), { method: 'POST' });
-    if(fb) fb.textContent = r.ok ? ('Comando enviado: ' + cmd) : ('Error enviando: ' + cmd);
-    setTimeout(pollLogs, 150);
-    setTimeout(pollTelemetry, 250);
+    const r = await fetch('/api/cmd?c=' + encodeURIComponent(cmd), { method: 'POST', signal: ctrl.signal });
+    if(fb) fb.textContent = r.ok ? ('OK: ' + cmd) : ('Error HTTP ' + r.status + ': ' + cmd);
   }catch(e){
-    if(fb) fb.textContent = 'Sin respuesta del ESP32';
+    if(fb) fb.textContent = 'Timeout enviando: ' + cmd;
+  }finally{
+    clearTimeout(timer);
+    cmdInFlight = Math.max(0, cmdInFlight - 1);
   }
 }
 
@@ -430,61 +450,69 @@ function fmtUptime(s){
 }
 
 async function pollHardware(){
-  if(hwBusy) return;
-  hwBusy = true;
-  try{
-    const r = await fetch('/api/hardware');
-    if(!r.ok) return;
-    const h = await r.json();
-    const tm = h.treadmill || {};
-    const br = h.bridge || {};
-    document.getElementById('hwSummary').textContent =
-      (tm.manufacturer || 'Sin detectar') + (tm.odometer_km ? (' \u2022 ' + Number(tm.odometer_km).toLocaleString('es-MX', {maximumFractionDigits:2}) + ' km') : '') + ' \u25BE';
-    document.getElementById('hwMfg').textContent = tm.has_version ? (tm.manufacturer + ' (' + tm.mfg_hex + ')') : 'Sin respuesta';
-    document.getElementById('hwModel').textContent = tm.has_version ? (tm.device_type + ' \u2022 Model ' + tm.model_hex) : '--';
-    document.getElementById('hwVer').textContent = tm.has_version ? tm.console_fw : '--';
-    document.getElementById('hwSer').textContent = tm.serial || '--';
-    document.getElementById('hwUnit').textContent = tm.has_units ? tm.units_str : '--';
-    document.getElementById('hwOdo').textContent = tm.has_odometer ? (Number(tm.odometer_km).toLocaleString('es-MX', {minimumFractionDigits:2, maximumFractionDigits:2}) + ' km (' + tm.odometer_unit + ')') : '--';
-    document.getElementById('hwProg').textContent = tm.has_program ? ('ID ' + tm.program_id + ' / Nivel ' + tm.program_level) : '--';
+  const h = await fetchBgJson('/api/hardware', 8000);
+  if(!h) return;
+  lastHwFetchMs = Date.now();
+  wantHwRefresh = false;
+  const tm = h.treadmill || {};
+  const br = h.bridge || {};
+  document.getElementById('hwSummary').textContent =
+    (tm.manufacturer || 'Sin detectar') + (tm.odometer_km ? (' \u2022 ' + Number(tm.odometer_km).toLocaleString('es-MX', {maximumFractionDigits:2}) + ' km') : '') + ' \u25BE';
+  document.getElementById('hwMfg').textContent = tm.has_version ? (tm.manufacturer + ' (' + tm.mfg_hex + ')') : 'Sin respuesta';
+  document.getElementById('hwModel').textContent = tm.has_version ? (tm.device_type + ' \u2022 Model ' + tm.model_hex) : '--';
+  document.getElementById('hwVer').textContent = tm.has_version ? tm.console_fw : '--';
+  document.getElementById('hwSer').textContent = tm.serial || '--';
+  document.getElementById('hwUnit').textContent = tm.has_units ? tm.units_str : '--';
+  document.getElementById('hwOdo').textContent = tm.has_odometer ? (Number(tm.odometer_km).toLocaleString('es-MX', {minimumFractionDigits:2, maximumFractionDigits:2}) + ' km (' + tm.odometer_unit + ')') : '--';
+  document.getElementById('hwProg').textContent = tm.has_program ? ('ID ' + tm.program_id + ' / Nivel ' + tm.program_level) : '--';
 
-    document.getElementById('hwChip').textContent = (br.chip || 'ESP32') + ' @ ' + (br.cpu_mhz || 240) + ' MHz';
-    document.getElementById('hwMem').textContent = (br.flash_mb || 4) + ' MB Flash \u2022 ' + Math.round((br.free_heap || 0)/1024) + ' KB RAM libre';
-    document.getElementById('hwUp').textContent = fmtUptime(br.uptime_sec || 0);
-    document.getElementById('hwMac').textContent = br.wifi_mac || '--';
-    document.getElementById('hwBleSvc').textContent = (br.ble_services || []).join(' + ');
-    document.getElementById('hwFtmsMode').textContent = br.ftms_control ? 'Control + Telemetria' : 'Telemetria Solo-Lectura';
-    document.getElementById('hwBleMax').textContent = (br.ble_clients || 0) + ' / ' + (br.ble_max_clients || 2);
-    document.getElementById('hwUser').textContent = (br.user_weight_kg || 70) + ' kg \u2022 ' + (br.user_age || 35) + ' a\u00f1os \u2022 ' + (br.user_gender || 'M');
+  document.getElementById('hwChip').textContent = (br.chip || 'ESP32') + ' @ ' + (br.cpu_mhz || 240) + ' MHz';
+  document.getElementById('hwMem').textContent = (br.flash_mb || 4) + ' MB Flash \u2022 ' + Math.round((br.free_heap || 0)/1024) + ' KB RAM libre';
+  document.getElementById('hwUp').textContent = fmtUptime(br.uptime_sec || 0);
+  document.getElementById('hwMac').textContent = br.wifi_mac || '--';
+  document.getElementById('hwBleSvc').textContent = (br.ble_services || []).join(' + ');
+  document.getElementById('hwFtmsMode').textContent = br.ftms_control ? 'Control + Telemetria' : 'Telemetria Solo-Lectura';
+  document.getElementById('hwBleMax').textContent = (br.ble_clients || 0) + ' / ' + (br.ble_max_clients || 2);
+  document.getElementById('hwUser').textContent = (br.user_weight_kg || 70) + ' kg \u2022 ' + (br.user_age || 35) + ' a\u00f1os \u2022 ' + (br.user_gender || 'M');
 
-    const capEl = document.getElementById('hwCaps');
-    const caps = tm.capabilities || {};
-    const labels = [
-      ['version','GETVERSION 0x91'],['units','GETUNITS 0x93'],['serial','GETSERIAL 0x94'],
-      ['odometer','GETODOMETER 0x9B'],['program','GETPROGRAM 0xA4'],['speed','GETSPEED 0xA5'],
-      ['grade','GETGRADE 0xA8'],['time','GETTTIME 0xA0'],['distance','GETHORIZONTAL 0xA1'],
-      ['calories','GETCALORIES 0xA3'],['heart_rate','GETHRCUR 0xB0'],['mets','GETMETS 0xB3'],
-      ['power','GETPOWER 0xB4'],['pace','GETPACE 0xA6'],['cadence','GETCADENCE 0xA7'],
-      ['vertical','GETVERTICAL 0xA2'],['error_code','GETERROR 0x9C']
-    ];
-    capEl.innerHTML = labels.map(([k,lbl]) =>
-      '<span class="cap ' + (caps[k] ? 'on' : '') + '">' + (caps[k] ? '\u2713 ' : '\u2717 ') + lbl + '</span>'
-    ).join('');
-  }catch(e){}
-  finally{ hwBusy = false; }
+  const capEl = document.getElementById('hwCaps');
+  const caps = tm.capabilities || {};
+  const labels = [
+    ['version','GETVERSION 0x91'],['units','GETUNITS 0x93'],['serial','GETSERIAL 0x94'],
+    ['odometer','GETODOMETER 0x9B'],['program','GETPROGRAM 0xA4'],['speed','GETSPEED 0xA5'],
+    ['grade','GETGRADE 0xA8'],['time','GETTTIME 0xA0'],['distance','GETHORIZONTAL 0xA1'],
+    ['calories','GETCALORIES 0xA3'],['heart_rate','GETHRCUR 0xB0'],['mets','GETMETS 0xB3'],
+    ['power','GETPOWER 0xB4'],['pace','GETPACE 0xA6'],['cadence','GETCADENCE 0xA7'],
+    ['vertical','GETVERTICAL 0xA2'],['error_code','GETERROR 0x9C']
+  ];
+  capEl.innerHTML = labels.map(([k,lbl]) =>
+    '<span class="cap ' + (caps[k] ? 'on' : '') + '">' + (caps[k] ? '\u2713 ' : '\u2717 ') + lbl + '</span>'
+  ).join('');
 }
 
 async function refreshHardware(){
   await sendCmd('hwinfo');
-  setTimeout(pollHardware, 500);
+  wantHwRefresh = true;
 }
 
-pollTelemetry();
-pollHardware();
-pollLogs();
-setInterval(pollTelemetry, 1000);
-setInterval(pollLogs, 800);
-setInterval(pollHardware, 30000);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function pollLoop(){
+  while(true){
+    if(cmdInFlight === 0){
+      await pollTelemetry();
+    }
+    if(cmdInFlight === 0){
+      await pollLogs();
+    }
+    if(cmdInFlight === 0 && (wantHwRefresh || (Date.now() - lastHwFetchMs) > 45000)){
+      await pollHardware();
+    }
+    await sleep(cmdInFlight > 0 ? 150 : 900);
+  }
+}
+
+pollLoop();
 </script>
 </body>
 </html>)rawliteral";

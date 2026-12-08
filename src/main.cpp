@@ -158,7 +158,8 @@ bool executeBridgeCommand(const BridgeCommand& cmd) {
         case BridgeCommandType::SET_SPEED: {
             DebugLog::printf("[PUENTE] SetSpeed -> %.2f km/h via CSAFE", cmd.value);
             const TreadmillTelemetry_t& t = csafe.getTelemetry();
-            if (t.state != CSAFE_STATE_IN_USE && t.state != CSAFE_STATE_MANUAL && cmd.value > 0.05f) {
+            if (t.state != CSAFE_STATE_IN_USE && t.state != CSAFE_STATE_MANUAL &&
+                t.state != CSAFE_STATE_OFFLINE && cmd.value > 0.05f) {
                 csafe.goInUse();
                 vTaskDelay(pdMS_TO_TICKS(40));
             }
