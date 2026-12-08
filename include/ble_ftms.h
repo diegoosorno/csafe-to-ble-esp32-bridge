@@ -6,6 +6,7 @@
 #include <freertos/queue.h>
 #include "csafe_protocol.h"
 #include "ftms_packet.h"
+#include "rsc_packet.h"
 #include "bridge_commands.h"
 
 #ifndef FIRMWARE_VERSION
@@ -40,12 +41,14 @@ public:
     uint8_t getConnectedCount() const { return _connectedCount; }
     bool isControlEnabled() const { return _controlEnabled; }
     bool isControlGranted() const { return _controlGranted; }
+    bool isRscEnabled() const { return _pRscService != nullptr; }
     void setStrictControlCheck(bool strict) { _strictControlCheck = strict; }
     void setAdvertisingPaused(bool paused);
 
 private:
     NimBLEServer*         _pServer;
     NimBLEService*        _pFtmsService;
+    NimBLEService*        _pRscService;
     NimBLEService*        _pDevInfoService;
 
     NimBLECharacteristic* _pFeatureChar;
@@ -54,6 +57,11 @@ private:
     NimBLECharacteristic* _pInclineRangeChar;
     NimBLECharacteristic* _pControlPointChar;
     NimBLECharacteristic* _pStatusChar;
+
+    // Servicio RSC (0x1814 - Running Speed and Cadence / Footpod)
+    NimBLECharacteristic* _pRscMeasurementChar;
+    NimBLECharacteristic* _pRscFeatureChar;
+    NimBLECharacteristic* _pRscLocationChar;
 
     QueueHandle_t         _cmdQueue;
     volatile uint8_t      _connectedCount;

@@ -10,7 +10,7 @@ Compatible con:
 
 ---
 
-## Arquitectura del Repositorio (PlatformIO v3.2)
+## Arquitectura del Repositorio (PlatformIO v3.3)
 
 Consulta el historial completo de versiones en [CHANGELOG.md](CHANGELOG.md).
 
@@ -20,7 +20,8 @@ Consulta el historial completo de versiones en [CHANGELOG.md](CHANGELOG.md).
 │   └── protocol/                    # Codec C++ puro (portable entre ESP32 y tests en PC)
 │       ├── csafe_protocol.h         # Comandos, estados y especificadores de unidad FitLinxx
 │       ├── csafe_codec.h/.cpp       # Framing, byte-stuffing 0xF3, XOR, parser con límite seguro
-│       └── ftms_packet.h/.cpp       # Paquete Treadmill Data (19B), Features, Rangos y Adv Data
+│       ├── ftms_packet.h/.cpp       # Paquete Treadmill Data (19B), Features, Rangos y Adv Data
+│       └── rsc_packet.h/.cpp        # Paquete BLE RSC Footpod (0x1814 / 0x2A53 / 0x2A54 / 0x2A5D)
 ├── include/
 │   ├── bridge_commands.h            # Comandos para la cola FreeRTOS (BLE Core 0 -> UART2 Core 1)
 │   ├── debug_log.h                  # Logger unificado thread-safe (USB + buffer circular Web/Telnet)
@@ -117,7 +118,7 @@ GPIO17 (TX2)      ------> RXD (T1IN TTL)
 ## Diagnóstico y Simulador por Consola (USB / Web / Telnet)
 
 Desde cualquiera de las tres consolas puedes usar:
-- `info` — Estado de NimBLE (hasta 2 clientes simultáneos), modo FTMS, Wi-Fi, enlace CSAFE, unidades y RAM libre.
+- `info` / `hwinfo` — Diagnóstico completo del sistema (BLE FTMS+RSC, Wi-Fi, RAM) e información de hardware CSAFE (marca, modelo, serie, odómetro y capabilities).
 - `debug hex on` / `debug hex off` — Muestra en vivo las tramas crudas TX/RX en hexadecimal.
 - `probe` / `raw <hex...>` — Sondea comandos CSAFE individuales o envía una trama hexadecimal personalizada.
 - `ftms control on` / `ftms control off` — Alterna entre modo **Telemetría Solo-Lectura** (por defecto para Life Fitness CLST) y **Control Point FTMS** (guardado en NVS).

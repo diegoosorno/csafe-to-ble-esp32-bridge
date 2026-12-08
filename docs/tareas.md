@@ -2,7 +2,7 @@
 
 **Proyecto:** Pasarela de Comunicación CSAFE a BLE FTMS para Caminadora CLST-DMHXX-01  
 **Dispositivo:** ESP32 WROOM-32 + Transceptor MAX3232  
-**Última Actualización:** 2026-12-08 (Versión 3.2.0 - Validación Real Life Fitness CLST, HTTP OTA, Multiconexión BLE y Web UI con Controles/Changelog)  
+**Última Actualización:** 2026-12-08 (Versión 3.3.0 - BLE RSC Footpod 0x1814 + Información del Hardware CSAFE en Web UI)  
 
 ---
 
@@ -21,6 +21,7 @@
 | **Fase 9** | Consolidación PlatformIO, NimBLE 2.x, FreeRTOS Queue, FitLinxx Units y Simulador | ✅ **Completado** |
 | **Fase 10** | Debug Remoto por Wi-Fi (Consola Web, Telnet, mDNS, OTA y NVS) | ✅ **Completado** |
 | **Fase 11** | Validación Real Life Fitness CLST, HTTP OTA, Distancia Fluida, Multiconexión BLE y Web UI v3.2 | ✅ **Completado** |
+| **Fase 12** | Servicio BLE RSC (`0x1814`) + Panel de Información del Hardware y Capabilities CSAFE (`v3.3.0`) | ✅ **Completado** |
 
 ---
 
@@ -81,3 +82,8 @@
 - [x] **T11.3:** Habilitar velocidad en estado local `0x09 (OFFLINE)`, corregir unidad de inclinación (`0x4C = 0.1%`, `0x4B = 0.01%`) e implementar interpolación suave de distancia metro a metro sincronizada con CSAFE.
 - [x] **T11.4:** Implementar modo **FTMS Telemetría Solo-Lectura** por defecto (`ftms control on|off` en NVS), multiconexión BLE para hasta 2 clientes simultáneos y secuencia segura FitLinxx `GOIDLE → GOHAVEID → GOINUSE`.
 - [x] **T11.5:** Actualizar Web UI (`v3.2.0`) con badge de versión, desplegable de Changelog, enlace a GitHub y panel táctil de controles (velocidad, inclinación, Start/Pause/Stop), y crear `CHANGELOG.md`.
+
+### Fase 12: BLE RSC (`0x1814`) e Información del Hardware (v3.3.0)
+- [x] **T12.1:** Implementar módulo portable `lib/protocol/rsc_packet.h/.cpp` y servicio GATT BLE RSC (`0x1814`, `0x2A53`, `0x2A54`, `0x2A5D`) en paralelo a FTMS con anuncio dual (`<= 31 B`).
+- [x] **T12.2:** Añadir `TreadmillHardwareInfo_t`, parser de `GETVERSION`/`GETUNITS`/`GETSERIAL`/`GETODOMETER`/`GETPROGRAM` y detección de capabilities CSAFE, con consulta automática al conectar y refresco de odómetro cada 60 s.
+- [x] **T12.3:** Exponer endpoint `GET /api/hardware`, comando CLI `hwinfo` y apartado visual **Información del Hardware** en la Web UI.

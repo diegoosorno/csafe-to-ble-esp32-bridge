@@ -3,6 +3,7 @@
 #include "csafe_protocol.h"
 #include "csafe_codec.h"
 #include "ftms_packet.h"
+#include "rsc_packet.h"
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -260,6 +261,66 @@ void test_ftms_features_ranges_and_advertising(void) {
     TEST_ASSERT_FALSE(ftms_packet::isInclineTargetValid(16.0f));
 }
 
+void test_rsc_measurement_and_feature_packets(void) {
+    uint8_t feat[4];
+    TEST_ASSERT_EQUAL_UINT32(2, rsc_packet::buildRscFeaturePacket(feat, sizeof(feat)));
+    TEST_ASSERT_EQUAL_HEX8(0x06, feat[0]); // Total Distance + Walking/Running
+    TEST_ASSERT_EQUAL_HEX8(0x00, feat[1]);
+
+    TreadmillTelemetry_t t;
+    csafe_codec::initTelemetry(t);
+    t.state = CSAFE_STATE_OFFLINE; // Quick Start real de Life Fitness
+    t.speed_kmh = 7.20f;           // 2.00 m/s -> 512 (0x0200), Running (>= 6.5 km/h)
+    t.distance_km = 1.25f;         // 12500 decimetros (0x000030D4)
+    t.distance_meters = 1250;
+    t.cadence_spm = 0;
+
+    uint8_t pkt[16];
+    TEST_ASSERT_EQUAL_UINT32(8, rsc_packet::buildRscMeasurementPacket(t, pkt, sizeof(pkt)));
+    TEST_ASSERT_EQUAL_HEX8(0x06, pkt[0]); // Total Distance (0x02) | Running (0x04)
+    TEST_ASSERT_EQUAL_UINT16(512, (uint16_t)pkt[1] | ((uint16_t)pkt[2] << 8));
+    TEST_ASSERT_EQUAL_UINT8(0, pkt[3]);
+    uint32_t dist_dm = (uint32_t)pkt[4] | ((uint32_t)pkt[5] << 8) |
+                       ((uint32_t)pkt[6] << 16) | ((uint32_t)pkt[7] << 24);
+    TEST_ASSERT_EQUAL_UINT32(12500, dist_dm);
+
+    // En IDLE debe reportar velocidad 0 y Walking (bit 2 = 0)
+    t.state = CSAFE_STATE_IDLE;
+    TEST_ASSERT_EQUAL_UINT32(8, rsc_packet::buildRscMeasurementPacket(t, pkt, sizeof(pkt)));
+    TEST_ASSERT_EQUAL_HEX8(0x02, pkt[0]);
+    TEST_ASSERT_EQUAL_UINT16(0, (uint16_t)pkt[1] | ((uint16_t)pkt[2] << 8));
+}
+
+void test_csafe_parse_real_lifefitness_hardware_info(void) {
+    TreadmillHardwareInfo_t hw;
+    csafe_codec::initHardwareInfo(hw);
+
+    // Trama real GETVERSION (0x91) + GETUNITS (0x93) capturada de Life Fitness CLST
+    uint8_t payload1[] = {
+        0x01,
+        0x91, 0x05, 0x09, 0x02, 0x29, 0x01, 0x5A,
+        0x93, 0x01, 0x00
+    };
+    TEST_ASSERT_TRUE(csafe_codec::parseHardwarePayload(payload1, sizeof(payload1), hw));
+    TEST_ASSERT_TRUE(hw.has_version);
+    TEST_ASSERT_EQUAL_HEX8(0x09, hw.mfg_id);
+    TEST_ASSERT_EQUAL_HEX8(0x02, hw.cid);
+    TEST_ASSERT_EQUAL_HEX8(0x29, hw.model);
+    TEST_ASSERT_EQUAL_UINT8(1, hw.version);
+    TEST_ASSERT_EQUAL_UINT8(90, hw.release);
+    TEST_ASSERT_TRUE(hw.has_units);
+    TEST_ASSERT_EQUAL_UINT8(0, hw.units_code);
+
+    // Trama real GETODOMETER (0x9B) capturada: 0D 97 56 00 23 => 56747.65 km
+    uint8_t payload2[] = {
+        0x81,
+        0x9B, 0x05, 0x0D, 0x97, 0x56, 0x00, 0x23
+    };
+    TEST_ASSERT_TRUE(csafe_codec::parseHardwarePayload(payload2, sizeof(payload2), hw));
+    TEST_ASSERT_TRUE(hw.has_odometer);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 56747.65f, (float)hw.odometer_km);
+}
+
 int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
@@ -275,5 +336,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_csafe_real_lifefitness_clst_quickstart_frame);
     RUN_TEST(test_ftms_treadmill_data_packet_19_bytes);
     RUN_TEST(test_ftms_features_ranges_and_advertising);
+    RUN_TEST(test_rsc_measurement_and_feature_packets);
+    RUN_TEST(test_csafe_parse_real_lifefitness_hardware_info);
     return UNITY_END();
 }

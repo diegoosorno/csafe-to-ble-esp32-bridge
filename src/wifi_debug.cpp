@@ -51,6 +51,18 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   .cl-body{margin-top:10px;padding-top:10px;border-top:1px solid #334155;display:grid;gap:8px;color:#cbd5e1}
   .cl-ver{font-weight:700;color:var(--fg)}.cl-ver span{font-weight:400;color:var(--muted);font-size:.75rem;margin-left:6px}
   .cl-body ul{margin-left:18px;margin-top:3px;line-height:1.45}
+  details.hw-panel{background:var(--card);border:1px solid #334155;border-radius:10px;padding:10px 12px;margin-bottom:14px;font-size:.82rem}
+  details.hw-panel summary{cursor:pointer;font-weight:600;color:var(--acc);list-style:none;display:flex;justify-content:space-between;align-items:center}
+  details.hw-panel summary::-webkit-details-marker{display:none}
+  .hw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:10px;padding-top:10px;border-top:1px solid #334155}
+  .hw-sec{background:#0f172a;border:1px solid #334155;border-radius:8px;padding:10px}
+  .hw-sec h3{font-size:.76rem;text-transform:uppercase;letter-spacing:.05em;color:var(--acc);margin-bottom:8px}
+  .hw-kv{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:.8rem}
+  .hw-k{color:var(--muted)}.hw-v{color:var(--fg);font-weight:600;text-align:right;word-break:break-word}
+  .caps{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+  .cap{font-size:.72rem;padding:2px 7px;border-radius:999px;border:1px solid #334155;background:#1e293b;color:var(--muted)}
+  .cap.on{color:var(--ok);border-color:#166534;background:#052e16}
+  .hw-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
   .card{background:var(--card);border:1px solid #334155;border-radius:10px;padding:10px 12px}
   .lbl{font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
@@ -91,6 +103,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     <span id="bLink" class="badge">CSAFE: --</span>
     <span id="bBle"  class="badge">BLE: --</span>
     <span id="bFtms" class="badge">FTMS: --</span>
+    <span id="bRsc"  class="badge acc">RSC: 0x1814</span>
     <span id="bWifi" class="badge">RSSI: --</span>
     <span id="bHeap" class="badge">Heap: --</span>
   </div>
@@ -102,6 +115,13 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     <span style="color:var(--muted);font-weight:400">Ver / ocultar &#9662;</span>
   </summary>
   <div class="cl-body">
+    <div>
+      <div class="cl-ver">v3.3.0 <span>2026-12-08</span></div>
+      <ul>
+        <li>Nuevo servicio <strong>BLE RSC (<code>0x1814</code> &ndash; Running Speed &amp; Cadence / Footpod)</strong> en paralelo a FTMS para relojes Garmin/Coros/Suunto/Polar y apps como WorkOutDoors.</li>
+        <li>Nuevo apartado <strong>Informaci&oacute;n del Hardware</strong> en Web UI + endpoint <code>GET /api/hardware</code> y CLI <code>hwinfo</code> (marca, modelo, firmware consola, serie, unidades, od&oacute;metro de f&aacute;brica, capabilities CSAFE y detalles del ESP32/BLE).</li>
+      </ul>
+    </div>
     <div>
       <div class="cl-ver">v3.2.1 <span>2026-12-08</span></div>
       <ul>
@@ -197,6 +217,46 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   </div>
 </section>
 
+<details class="hw-panel" open>
+  <summary>
+    <span>Informaci&oacute;n del Hardware y Capacidades</span>
+    <span id="hwSummary" style="color:var(--muted);font-weight:400">Cargando... &#9662;</span>
+  </summary>
+  <div class="hw-grid">
+    <div class="hw-sec">
+      <h3>Caminadora (CSAFE)</h3>
+      <div class="hw-kv">
+        <div class="hw-k">Marca</div><div class="hw-v" id="hwMfg">--</div>
+        <div class="hw-k">Tipo / Modelo</div><div class="hw-v" id="hwModel">--</div>
+        <div class="hw-k">Firmware Consola</div><div class="hw-v" id="hwVer">--</div>
+        <div class="hw-k">N&ordm; de Serie</div><div class="hw-v" id="hwSer">--</div>
+        <div class="hw-k">Sistema Unidades</div><div class="hw-v" id="hwUnit">--</div>
+        <div class="hw-k">Od&oacute;metro F&aacute;brica</div><div class="hw-v" id="hwOdo">--</div>
+        <div class="hw-k">Programa / Nivel</div><div class="hw-v" id="hwProg">--</div>
+      </div>
+    </div>
+    <div class="hw-sec">
+      <h3>Puente ESP32 &amp; Perfiles BLE</h3>
+      <div class="hw-kv">
+        <div class="hw-k">Chip / CPU</div><div class="hw-v" id="hwChip">--</div>
+        <div class="hw-k">Flash / Heap</div><div class="hw-v" id="hwMem">--</div>
+        <div class="hw-k">Uptime</div><div class="hw-v" id="hwUp">--</div>
+        <div class="hw-k">MAC Wi-Fi</div><div class="hw-v" id="hwMac">--</div>
+        <div class="hw-k">Perfiles BLE</div><div class="hw-v" id="hwBleSvc">--</div>
+        <div class="hw-k">Modo FTMS</div><div class="hw-v" id="hwFtmsMode">--</div>
+        <div class="hw-k">Clientes BLE</div><div class="hw-v" id="hwBleMax">--</div>
+      </div>
+    </div>
+    <div class="hw-sec">
+      <h3>Capabilities CSAFE Detectadas</h3>
+      <div class="caps" id="hwCaps"><span class="cap">Consultando...</span></div>
+    </div>
+  </div>
+  <div class="hw-actions">
+    <button class="primary" onclick="refreshHardware()">Actualizar Hardware (hwinfo)</button>
+  </div>
+</details>
+
 <section class="toolbar">
   <button class="primary" onclick="sendCmd('debug hex on')">HEX ON</button>
   <button onclick="sendCmd('debug hex off')">HEX OFF</button>
@@ -224,6 +284,7 @@ let curSpeed = 0.0;
 let curIncline = 0.0;
 let telemBusy = false;
 let logsBusy = false;
+let hwBusy = false;
 
 function setBadge(id, text, cls){
   const el = document.getElementById(id);
@@ -249,6 +310,7 @@ async function pollTelemetry(){
     const bleClients = (typeof d.ble_clients === 'number') ? d.ble_clients : (d.ble_connected ? 1 : 0);
     setBadge('bBle',  'BLE: ' + bleClients + '/2', bleClients > 0 ? 'ok' : '');
     setBadge('bFtms', 'FTMS: ' + (d.ftms_control ? 'Control' : 'Telemetria'), d.ftms_control ? 'warn' : 'acc');
+    setBadge('bRsc',  'RSC: ' + (d.rsc_enabled === false ? 'OFF' : 'ON'), d.rsc_enabled === false ? '' : 'ok');
     setBadge('bWifi', 'RSSI: ' + (d.wifi_rssi || 0) + ' dBm', '');
     setBadge('bHeap', 'Heap: ' + Math.round((d.free_heap || 0)/1024) + ' KB', '');
     document.getElementById('vSpd').textContent = curSpeed.toFixed(2) + ' km/h';
@@ -340,10 +402,66 @@ function submitInput(ev){
 
 function clearView(){ logEl.textContent = ''; }
 
+function fmtUptime(s){
+  const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = s%60;
+  return h + 'h ' + String(m).padStart(2,'0') + 'm ' + String(sec).padStart(2,'0') + 's';
+}
+
+async function pollHardware(){
+  if(hwBusy) return;
+  hwBusy = true;
+  try{
+    const r = await fetch('/api/hardware');
+    if(!r.ok) return;
+    const h = await r.json();
+    const tm = h.treadmill || {};
+    const br = h.bridge || {};
+    document.getElementById('hwSummary').textContent =
+      (tm.manufacturer || 'Sin detectar') + (tm.odometer_km ? (' \u2022 ' + Number(tm.odometer_km).toLocaleString('es-MX', {maximumFractionDigits:2}) + ' km') : '') + ' \u25BE';
+    document.getElementById('hwMfg').textContent = tm.has_version ? (tm.manufacturer + ' (' + tm.mfg_hex + ')') : 'Sin respuesta';
+    document.getElementById('hwModel').textContent = tm.has_version ? (tm.device_type + ' \u2022 Model ' + tm.model_hex) : '--';
+    document.getElementById('hwVer').textContent = tm.has_version ? tm.console_fw : '--';
+    document.getElementById('hwSer').textContent = tm.serial || '--';
+    document.getElementById('hwUnit').textContent = tm.has_units ? tm.units_str : '--';
+    document.getElementById('hwOdo').textContent = tm.has_odometer ? (Number(tm.odometer_km).toLocaleString('es-MX', {minimumFractionDigits:2, maximumFractionDigits:2}) + ' km (' + tm.odometer_unit + ')') : '--';
+    document.getElementById('hwProg').textContent = tm.has_program ? ('ID ' + tm.program_id + ' / Nivel ' + tm.program_level) : '--';
+
+    document.getElementById('hwChip').textContent = (br.chip || 'ESP32') + ' @ ' + (br.cpu_mhz || 240) + ' MHz';
+    document.getElementById('hwMem').textContent = (br.flash_mb || 4) + ' MB Flash \u2022 ' + Math.round((br.free_heap || 0)/1024) + ' KB RAM libre';
+    document.getElementById('hwUp').textContent = fmtUptime(br.uptime_sec || 0);
+    document.getElementById('hwMac').textContent = br.wifi_mac || '--';
+    document.getElementById('hwBleSvc').textContent = (br.ble_services || []).join(' + ');
+    document.getElementById('hwFtmsMode').textContent = br.ftms_control ? 'Control + Telemetria' : 'Telemetria Solo-Lectura';
+    document.getElementById('hwBleMax').textContent = (br.ble_clients || 0) + ' / ' + (br.ble_max_clients || 2);
+
+    const capEl = document.getElementById('hwCaps');
+    const caps = tm.capabilities || {};
+    const labels = [
+      ['version','GETVERSION 0x91'],['units','GETUNITS 0x93'],['serial','GETSERIAL 0x94'],
+      ['odometer','GETODOMETER 0x9B'],['program','GETPROGRAM 0xA4'],['speed','GETSPEED 0xA5'],
+      ['grade','GETGRADE 0xA8'],['time','GETTTIME 0xA0'],['distance','GETHORIZONTAL 0xA1'],
+      ['calories','GETCALORIES 0xA3'],['heart_rate','GETHRCUR 0xB0'],['mets','GETMETS 0xB3'],
+      ['power','GETPOWER 0xB4'],['pace','GETPACE 0xA6'],['cadence','GETCADENCE 0xA7'],
+      ['vertical','GETVERTICAL 0xA2'],['error_code','GETERROR 0x9C']
+    ];
+    capEl.innerHTML = labels.map(([k,lbl]) =>
+      '<span class="cap ' + (caps[k] ? 'on' : '') + '">' + (caps[k] ? '\u2713 ' : '\u2717 ') + lbl + '</span>'
+    ).join('');
+  }catch(e){}
+  finally{ hwBusy = false; }
+}
+
+async function refreshHardware(){
+  await sendCmd('hwinfo');
+  setTimeout(pollHardware, 500);
+}
+
 pollTelemetry();
+pollHardware();
 pollLogs();
 setInterval(pollTelemetry, 1000);
 setInterval(pollLogs, 800);
+setInterval(pollHardware, 30000);
 </script>
 </body>
 </html>)rawliteral";
@@ -355,6 +473,8 @@ WiFiDebugServer::WiFiDebugServer()
       _telnetServer(TELNET_PORT),
       _onCommand(nullptr),
       _onTelemetry(nullptr),
+      _onHardware(nullptr),
+      _onOtaState(nullptr),
       _hostname("lifefitness-bridge"),
       _enabled(false),
       _servicesStarted(false),
@@ -468,6 +588,11 @@ void WiFiDebugServer::setupWebRoutes() {
 
     _webServer.on("/api/telemetry", HTTP_GET, [this]() {
         String payload = _onTelemetry ? _onTelemetry() : "{}";
+        _webServer.send(200, "application/json", payload);
+    });
+
+    _webServer.on("/api/hardware", HTTP_GET, [this]() {
+        String payload = _onHardware ? _onHardware() : "{}";
         _webServer.send(200, "application/json", payload);
     });
 

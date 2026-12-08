@@ -18,12 +18,14 @@ class WiFiDebugServer {
 public:
     using CommandHandler   = std::function<void(const String&)>;
     using TelemetryBuilder = std::function<String()>;
+    using HardwareBuilder  = std::function<String()>;
     using OtaStateHandler  = std::function<void(bool)>;
 
     WiFiDebugServer();
 
     void begin(CommandHandler onCommand, TelemetryBuilder onTelemetry,
                const char* hostname = "lifefitness-bridge");
+    void setHardwareBuilder(HardwareBuilder builder) { _onHardware = builder; }
     void setOtaStateHandler(OtaStateHandler handler) { _onOtaState = handler; }
 
     /**
@@ -56,6 +58,7 @@ private:
 
     CommandHandler   _onCommand;
     TelemetryBuilder _onTelemetry;
+    HardwareBuilder  _onHardware;
     OtaStateHandler  _onOtaState;
 
     String           _hostname;

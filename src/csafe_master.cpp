@@ -11,6 +11,7 @@ CSAFEMaster::CSAFEMaster()
       _lastRawDistanceMeters(0),
       _lastDistanceUpdateMs(0) {
     csafe_codec::initTelemetry(_telemetry);
+    csafe_codec::initHardwareInfo(_hwInfo);
 }
 
 CSAFEMaster::~CSAFEMaster() {
@@ -127,6 +128,7 @@ bool CSAFEMaster::sendRawPayload(const uint8_t* payload, size_t len, uint32_t ti
     _telemetry.last_packet_time_ms = millis();
     _telemetry.is_connected = true;
 
+    csafe_codec::parseHardwarePayload(_rxPayloadBuffer, rx_payload_len, _hwInfo);
     return csafe_codec::parsePayload(_rxPayloadBuffer, rx_payload_len, _telemetry);
 }
 
@@ -229,6 +231,33 @@ bool CSAFEMaster::queryCadence() {
 bool CSAFEMaster::queryPower() {
     uint8_t cmd = CSAFE_GETPOWER_CMD;
     return sendRawPayload(&cmd, 1, 250);
+}
+
+bool CSAFEMaster::queryOdometer() {
+    uint8_t cmd = CSAFE_GETODOMETER_CMD;
+    return sendRawPayload(&cmd, 1, 300);
+}
+
+bool CSAFEMaster::queryHardwareInfo() {
+    // Dividido en 2 tramas cortas para respetar comodamente MAX_PAYLOAD_SIZE (64B)
+    uint8_t batch1[] = {
+        CSAFE_GETVERSION_CMD,
+        CSAFE_GETUNITS_CMD,
+        CSAFE_GETSERIAL_CMD
+    };
+    uint8_t batch2[] = {
+        CSAFE_GETODOMETER_CMD,
+        CSAFE_GETPROGRAM_CMD,
+        CSAFE_GETMETS_CMD
+    };
+
+    bool ok1 = sendRawPayload(batch1, sizeof(batch1), 350);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    bool ok2 = sendRawPayload(batch2, sizeof(batch2), 350);
+    if (ok1 || ok2) {
+        _hwInfo.cap_probed = true;
+    }
+    return ok1 || ok2;
 }
 
 bool CSAFEMaster::pollAllMetrics() {

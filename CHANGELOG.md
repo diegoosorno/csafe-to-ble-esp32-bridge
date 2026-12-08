@@ -6,6 +6,18 @@ Repositorio oficial: [diegoosorno/csafe-to-ble-esp32-bridge](https://github.com/
 
 ---
 
+## [3.3.0] - 2026-12-08
+### Añadido
+- **Servicio BLE RSC (`0x1814` — Running Speed and Cadence / Footpod)** en paralelo a FTMS (`0x1826`):
+  - Nuevo serializador portable `lib/protocol/rsc_packet.h/.cpp` (`0x2A53` RSC Measurement 8B, `0x2A54` RSC Feature `0x0006`, `0x2A5D` Sensor Location `0x00`).
+  - Anuncio BLE dual (`0x1826` + `0x1814` dentro del límite de 31 bytes) y notificaciones simultáneas a 2 Hz para relojes deportivos (Garmin, Coros, Suunto, Polar) y apps como WorkOutDoors / iSmoothRun / Zwift Run.
+- **Apartado "Información del Hardware" en Web UI (`src/wifi_debug.cpp`, `GET /api/hardware`):**
+  - Muestra marca, tipo de equipo, modelo, firmware de consola, número de serie, sistema de unidades, odómetro de fábrica (km), programa/nivel, chips de capacidades CSAFE detectadas en vivo y detalles del puente ESP32 + perfiles BLE.
+  - Consulta automática al detectar enlace CSAFE + refresco del odómetro cada 60 s + comando CLI `hwinfo` y botón "Actualizar Hardware".
+- Pruebas unitarias en `test/test_protocol/test_main.cpp` para `rsc_packet` y parseo real de `GETVERSION` / `GETUNITS` / `GETODOMETER`.
+
+---
+
 ## [3.2.1] - 2026-12-08
 ### Corregido
 - Corregido el enlace a `CHANGELOG.md` dentro de la Web UI para apuntar a la rama `master` del repositorio en GitHub.

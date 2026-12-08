@@ -26,8 +26,10 @@ bool decodeFrame(const uint8_t* in_frame, size_t in_len,
                  uint8_t* out_payload, size_t max_out_len, size_t* out_len);
 
 void initTelemetry(TreadmillTelemetry_t& telem);
+void initHardwareInfo(TreadmillHardwareInfo_t& hw);
 
 bool parsePayload(const uint8_t* payload, size_t length, TreadmillTelemetry_t& telem);
+bool parseHardwarePayload(const uint8_t* payload, size_t length, TreadmillHardwareInfo_t& hw);
 
 /**
  * @brief Construye el payload CSAFE_SETSPEED_CMD adaptandose a la unidad de consola.

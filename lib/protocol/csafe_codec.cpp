@@ -14,6 +14,29 @@ inline int16_t readS16LE(const uint8_t* ptr) {
     return (int16_t)readU16LE(ptr);
 }
 
+inline uint32_t readU32LE(const uint8_t* ptr) {
+    return (uint32_t)ptr[0] |
+           ((uint32_t)ptr[1] << 8) |
+           ((uint32_t)ptr[2] << 16) |
+           ((uint32_t)ptr[3] << 24);
+}
+
+double decodeOdometerKm(uint32_t raw_odo, uint8_t unit_code) {
+    switch (unit_code) {
+        case CSAFE_UNIT_KM:         return (double)raw_odo;
+        case CSAFE_UNIT_KM_0_1:     return (double)raw_odo / 10.0;
+        case CSAFE_UNIT_KM_0_01:    return (double)raw_odo / 100.0;
+        case CSAFE_UNIT_METER:      return (double)raw_odo / 1000.0;
+        case CSAFE_UNIT_METER_0_1:  return (double)raw_odo / 10000.0;
+        case CSAFE_UNIT_MILE:       return (double)raw_odo * (double)MPH_TO_KMH;
+        case CSAFE_UNIT_MILE_0_1:   return ((double)raw_odo / 10.0) * (double)MPH_TO_KMH;
+        case CSAFE_UNIT_MILE_0_01:  return ((double)raw_odo / 100.0) * (double)MPH_TO_KMH;
+        case CSAFE_UNIT_MILE_0_001: return ((double)raw_odo / 1000.0) * (double)MPH_TO_KMH;
+        case CSAFE_UNIT_FEET:       return ((double)raw_odo * 0.3048) / 1000.0;
+        default:                    return (double)raw_odo / 100.0;
+    }
+}
+
 void decodeSpeedValue(uint16_t raw_speed, uint8_t unit_code,
                       bool is_active, float& out_kmh, float& out_mph) {
     if (!is_active) {
@@ -253,6 +276,101 @@ void initTelemetry(TreadmillTelemetry_t& telem) {
     telem.state_str = csafe_state_to_string(CSAFE_STATE_OFFLINE);
     telem.is_connected = false;
     telem.is_simulated = false;
+}
+
+void initHardwareInfo(TreadmillHardwareInfo_t& hw) {
+    memset(&hw, 0, sizeof(TreadmillHardwareInfo_t));
+    strncpy(hw.serial_str, "(Pendiente)", sizeof(hw.serial_str) - 1);
+    hw.serial_str[sizeof(hw.serial_str) - 1] = '\0';
+}
+
+bool parseHardwarePayload(const uint8_t* payload, size_t length, TreadmillHardwareInfo_t& hw) {
+    if (payload == nullptr || length < 1) return false;
+
+    size_t idx = 1; // Saltar Status Byte
+    while (idx < length) {
+        uint8_t cmd = payload[idx++];
+        if (idx >= length) break;
+        uint8_t data_len = payload[idx++];
+        if (idx + data_len > length) break;
+
+        switch (cmd) {
+            case CSAFE_GETVERSION_CMD:
+                if (data_len >= 5) {
+                    hw.has_version = true;
+                    hw.cap_version = true;
+                    hw.mfg_id      = payload[idx];
+                    hw.cid         = payload[idx + 1];
+                    hw.model       = payload[idx + 2];
+                    hw.version     = payload[idx + 3];
+                    hw.release     = payload[idx + 4];
+                }
+                break;
+
+            case CSAFE_GETUNITS_CMD:
+                if (data_len >= 1) {
+                    hw.has_units  = true;
+                    hw.cap_units  = true;
+                    hw.units_code = payload[idx];
+                }
+                break;
+
+            case CSAFE_GETSERIAL_CMD: {
+                hw.has_serial = true;
+                hw.cap_serial = true;
+                size_t out = 0;
+                for (uint8_t i = 0; i < data_len && out + 1 < sizeof(hw.serial_str); ++i) {
+                    uint8_t c = payload[idx + i];
+                    if (c >= 0x20 && c <= 0x7E) {
+                        hw.serial_str[out++] = (char)c;
+                    }
+                }
+                hw.serial_str[out] = '\0';
+                if (out == 0) {
+                    strncpy(hw.serial_str, "(No grabado)", sizeof(hw.serial_str) - 1);
+                    hw.serial_str[sizeof(hw.serial_str) - 1] = '\0';
+                }
+                break;
+            }
+
+            case CSAFE_GETODOMETER_CMD:
+                if (data_len >= 5) {
+                    hw.has_odometer  = true;
+                    hw.cap_odometer  = true;
+                    hw.odometer_raw  = readU32LE(&payload[idx]);
+                    hw.odometer_unit = payload[idx + 4];
+                    hw.odometer_km   = decodeOdometerKm(hw.odometer_raw, hw.odometer_unit);
+                }
+                break;
+
+            case CSAFE_GETPROGRAM_CMD:
+                if (data_len >= 1) {
+                    hw.has_program   = true;
+                    hw.cap_program   = true;
+                    hw.program_id    = payload[idx];
+                    hw.program_level = (data_len >= 2) ? payload[idx + 1] : 0;
+                }
+                break;
+
+            case CSAFE_GETSPEED_CMD:      hw.cap_speed      = true; break;
+            case CSAFE_GETGRADE_CMD:      hw.cap_grade      = true; break;
+            case CSAFE_GETTTIME_CMD:      hw.cap_time       = true; break;
+            case CSAFE_GETHORIZONTAL_CMD: hw.cap_distance   = true; break;
+            case CSAFE_GETCALORIES_CMD:   hw.cap_calories   = true; break;
+            case CSAFE_GETHRCUR_CMD:      hw.cap_heart_rate = true; break;
+            case CSAFE_GETPOWER_CMD:      hw.cap_power      = true; break;
+            case CSAFE_GETMETS_CMD:       hw.cap_mets       = true; break;
+            case CSAFE_GETPACE_CMD:       hw.cap_pace       = true; break;
+            case CSAFE_GETCADENCE_CMD:    hw.cap_cadence    = true; break;
+            case CSAFE_GETVERTICAL_CMD:   hw.cap_vertical   = true; break;
+            case CSAFE_GETERRORCODE_CMD:  hw.cap_error_code = true; break;
+            default: break;
+        }
+
+        idx += data_len;
+    }
+
+    return true;
 }
 
 bool parsePayload(const uint8_t* payload, size_t length, TreadmillTelemetry_t& telem) {

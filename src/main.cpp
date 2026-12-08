@@ -19,8 +19,9 @@
 
 #define POLLING_INTERVAL_MS   500   // Sondeo a la caminadora (2 Hz)
 #define HANDSHAKE_INTERVAL_MS 2000  // Reintento ligero GETSTATUS si esta desconectada
-#define BLE_NOTIFY_INTERVAL   500   // Notificacion Bluetooth FTMS (2 Hz)
+#define BLE_NOTIFY_INTERVAL   500   // Notificacion Bluetooth FTMS + RSC (2 Hz)
 #define LOG_INTERVAL_MS       2000  // Log de estado periodico (0.5 Hz)
+#define ODOMETER_INTERVAL_MS  60000 // Refresco periodico del odometro de fabrica (1 min)
 #define CMD_QUEUE_LENGTH      8
 
 #define BLE_DEVICE_NAME       "LifeFitness-CLST"
@@ -38,6 +39,8 @@ unsigned long lastPollTime         = 0;
 unsigned long lastBleNotifyTime    = 0;
 unsigned long lastLogTime          = 0;
 unsigned long lastHandshakeAttempt = 0;
+unsigned long lastOdometerRefresh  = 0;
+bool          hwInfoQueriedOnce    = false;
 
 // Prototipos
 bool loadFtmsControlEnabled();
@@ -48,7 +51,9 @@ void processUsbSerialCLI();
 void executeCLICommand(const String& rawInput);
 void printHelpMenu();
 void printSystemInfo();
+void printHardwareInfo();
 String buildWebTelemetryJSON();
+String buildWebHardwareJSON();
 bool parseTwoArgs(const String& rest, String& arg1, String& arg2);
 
 static const TreadmillTelemetry_t& getActiveTelemetry() {
@@ -83,6 +88,7 @@ void setup() {
     ftmsServer.begin(bleCmdQueue, BLE_DEVICE_NAME, ftmsControl);
 
     // 4. Inicializa servicio Wi-Fi Debug (Web UI + Telnet + mDNS + OTA) sin bloquear
+    wifiDebug.setHardwareBuilder([]() -> String { return buildWebHardwareJSON(); });
     wifiDebug.setOtaStateHandler([](bool active) {
         ftmsServer.setAdvertisingPaused(active);
     });
@@ -203,11 +209,27 @@ void loop() {
                 if (csafe.ping()) {
                     DebugLog::printf("[CSAFE] Caminadora detectada (Estado: %s)",
                                      csafe.getTelemetry().state_str);
+                    if (!hwInfoQueriedOnce) {
+                        hwInfoQueriedOnce = true;
+                        csafe.queryHardwareInfo();
+                        lastOdometerRefresh = now;
+                    }
                 }
             }
-        } else if (now - lastPollTime >= POLLING_INTERVAL_MS) {
-            lastPollTime = now;
-            csafe.pollAllMetrics();
+        } else {
+            if (!hwInfoQueriedOnce) {
+                hwInfoQueriedOnce = true;
+                csafe.queryHardwareInfo();
+                lastOdometerRefresh = now;
+            }
+            if (now - lastPollTime >= POLLING_INTERVAL_MS) {
+                lastPollTime = now;
+                csafe.pollAllMetrics();
+            }
+            if (now - lastOdometerRefresh >= ODOMETER_INTERVAL_MS) {
+                lastOdometerRefresh = now;
+                csafe.queryOdometer();
+            }
         }
     }
 
@@ -242,14 +264,15 @@ String buildWebTelemetryJSON() {
     if (base.endsWith("}")) {
         base.remove(base.length() - 1);
     }
-    char extra[224];
+    char extra[256];
     snprintf(extra, sizeof(extra),
-             ",\"ble_connected\":%s,\"ble_clients\":%u,\"ftms_control\":%s,"
+             ",\"ble_connected\":%s,\"ble_clients\":%u,\"ftms_control\":%s,\"rsc_enabled\":%s,"
              "\"wifi_connected\":%s,\"wifi_rssi\":%ld,"
              "\"free_heap\":%u,\"debug_hex\":%s,\"fw\":\"%s\"}",
              ftmsServer.isClientConnected() ? "true" : "false",
              (unsigned int)ftmsServer.getConnectedCount(),
              ftmsServer.isControlEnabled() ? "true" : "false",
+             ftmsServer.isRscEnabled() ? "true" : "false",
              wifiDebug.isConnected() ? "true" : "false",
              (long)wifiDebug.getRSSI(),
              (unsigned int)ESP.getFreeHeap(),
@@ -257,6 +280,110 @@ String buildWebTelemetryJSON() {
              FIRMWARE_VERSION);
     base += extra;
     return base;
+}
+
+// =============================================================================
+// JSON de Informacion de Hardware para la Web UI (/api/hardware)
+// =============================================================================
+String buildWebHardwareJSON() {
+    const TreadmillHardwareInfo_t& hw = csafe.getHardwareInfo();
+    char buf[960];
+    snprintf(buf, sizeof(buf),
+        "{\"treadmill\":{"
+        "\"probed\":%s,"
+        "\"has_version\":%s,"
+        "\"manufacturer\":\"%s\","
+        "\"mfg_hex\":\"0x%02X\","
+        "\"device_type\":\"%s\","
+        "\"cid_hex\":\"0x%02X\","
+        "\"model_hex\":\"0x%02X\","
+        "\"console_fw\":\"v%u.%02u\","
+        "\"has_units\":%s,"
+        "\"units_code\":%u,"
+        "\"units_str\":\"%s (0x%02X)\","
+        "\"has_serial\":%s,"
+        "\"serial\":\"%s\","
+        "\"has_odometer\":%s,"
+        "\"odometer_km\":%.2f,"
+        "\"odometer_raw\":%lu,"
+        "\"odometer_unit\":\"0x%02X\","
+        "\"has_program\":%s,"
+        "\"program_id\":%u,"
+        "\"program_level\":%u,"
+        "\"capabilities\":{"
+          "\"version\":%s,\"units\":%s,\"serial\":%s,\"odometer\":%s,"
+          "\"program\":%s,\"speed\":%s,\"grade\":%s,\"time\":%s,"
+          "\"distance\":%s,\"calories\":%s,\"heart_rate\":%s,\"mets\":%s,"
+          "\"power\":%s,\"pace\":%s,\"cadence\":%s,\"vertical\":%s,\"error_code\":%s"
+        "}"
+        "},\"bridge\":{"
+        "\"fw\":\"%s\","
+        "\"chip\":\"%s\","
+        "\"cpu_mhz\":%u,"
+        "\"flash_mb\":%u,"
+        "\"free_heap\":%u,"
+        "\"uptime_sec\":%lu,"
+        "\"wifi_mac\":\"%s\","
+        "\"ble_name\":\"%s\","
+        "\"ble_clients\":%u,"
+        "\"ble_max_clients\":%u,"
+        "\"ftms_control\":%s,"
+        "\"rsc_enabled\":%s,"
+        "\"ble_services\":[\"FTMS 0x1826\",\"RSC 0x1814\",\"DevInfo 0x180A\"]"
+        "}}",
+        hw.cap_probed ? "true" : "false",
+        hw.has_version ? "true" : "false",
+        csafe_mfg_to_string(hw.mfg_id),
+        hw.mfg_id,
+        csafe_cid_to_string(hw.cid),
+        hw.cid,
+        hw.model,
+        (unsigned int)hw.version,
+        (unsigned int)hw.release,
+        hw.has_units ? "true" : "false",
+        (unsigned int)hw.units_code,
+        (hw.units_code == 0) ? "Metrico" : "Imperial",
+        hw.units_code,
+        hw.has_serial ? "true" : "false",
+        hw.serial_str,
+        hw.has_odometer ? "true" : "false",
+        hw.odometer_km,
+        (unsigned long)hw.odometer_raw,
+        hw.odometer_unit,
+        hw.has_program ? "true" : "false",
+        (unsigned int)hw.program_id,
+        (unsigned int)hw.program_level,
+        hw.cap_version ? "true" : "false",
+        hw.cap_units ? "true" : "false",
+        hw.cap_serial ? "true" : "false",
+        hw.cap_odometer ? "true" : "false",
+        hw.cap_program ? "true" : "false",
+        hw.cap_speed ? "true" : "false",
+        hw.cap_grade ? "true" : "false",
+        hw.cap_time ? "true" : "false",
+        hw.cap_distance ? "true" : "false",
+        hw.cap_calories ? "true" : "false",
+        hw.cap_heart_rate ? "true" : "false",
+        hw.cap_mets ? "true" : "false",
+        hw.cap_power ? "true" : "false",
+        hw.cap_pace ? "true" : "false",
+        hw.cap_cadence ? "true" : "false",
+        hw.cap_vertical ? "true" : "false",
+        hw.cap_error_code ? "true" : "false",
+        FIRMWARE_VERSION,
+        ESP.getChipModel(),
+        (unsigned int)ESP.getCpuFreqMHz(),
+        (unsigned int)(ESP.getFlashChipSize() / (1024U * 1024U)),
+        (unsigned int)ESP.getFreeHeap(),
+        (unsigned long)(millis() / 1000UL),
+        WiFi.macAddress().c_str(),
+        BLE_DEVICE_NAME,
+        (unsigned int)ftmsServer.getConnectedCount(),
+        (unsigned int)CONFIG_BT_NIMBLE_MAX_CONNECTIONS,
+        ftmsServer.isControlEnabled() ? "true" : "false",
+        ftmsServer.isRscEnabled() ? "true" : "false"
+    );
+    return String(buf);
 }
 
 // =============================================================================
@@ -324,6 +451,9 @@ void executeCLICommand(const String& rawInput) {
         printHelpMenu();
     } else if (input.equalsIgnoreCase("info")) {
         printSystemInfo();
+    } else if (input.equalsIgnoreCase("hwinfo")) {
+        csafe.queryHardwareInfo();
+        printHardwareInfo();
     } else if (input.equalsIgnoreCase("ping") || input.equalsIgnoreCase("status")) {
         if (csafe.ping()) {
             DebugLog::printf("[CLI] Ping OK. Estado=%s (prev=%s)",
@@ -461,10 +591,11 @@ void printSystemInfo() {
     DebugLog::println("-------------------- DIAGNOSTICO SISTEMA --------------------");
     DebugLog::printf(" Firmware       : %s", FIRMWARE_VERSION);
     DebugLog::printf(" Modo activo    : %s", simulator.isEnabled() ? "SIMULADOR" : "CSAFE REAL (UART2)");
-    DebugLog::printf(" BLE Clientes   : %u/%u (Modo FTMS: %s, Control: %s)",
+    DebugLog::printf(" BLE Clientes   : %u/%u (FTMS: %s | RSC: %s | Control: %s)",
                      (unsigned int)ftmsServer.getConnectedCount(),
                      (unsigned int)CONFIG_BT_NIMBLE_MAX_CONNECTIONS,
                      ftmsServer.isControlEnabled() ? "CONTROL+TELEMETRIA" : "SOLO-LECTURA",
+                     ftmsServer.isRscEnabled() ? "ON (0x1814)" : "OFF",
                      ftmsServer.isControlGranted() ? "SI" : "NO");
     DebugLog::printf(" Wi-Fi Debug    : %s (IP: %s | http://%s.local | RSSI: %ld dBm)",
                      wifiDebug.isConnected() ? "CONECTADO" : "Desconectado",
@@ -488,7 +619,7 @@ void printHelpMenu() {
     DebugLog::println("------------------------------------------------------------");
     DebugLog::println(" Comandos CLI (USB Serial / Consola Web / Telnet):");
     DebugLog::println("  help / ?                 - Muestra este menu");
-    DebugLog::println("  info                     - Diagnostico BLE, Wi-Fi, CSAFE y RAM");
+    DebugLog::println("  info / hwinfo            - Diagnostico de sistema y hardware CSAFE");
     DebugLog::println("  ping / status / poll     - Pruebas de enlace CSAFE");
     DebugLog::println("  probe / raw <hex...>     - Sondeo individual y tramas CSAFE crudas");
     DebugLog::println("  json                     - Telemetria completa en JSON");
@@ -516,4 +647,34 @@ void saveFtmsControlEnabled(bool enabled) {
     prefs.begin("ftms_cfg", false);
     prefs.putBool("ctrl", enabled);
     prefs.end();
+}
+
+void printHardwareInfo() {
+    const TreadmillHardwareInfo_t& hw = csafe.getHardwareInfo();
+    DebugLog::println("------------------- HARDWARE CAMINADORA ---------------------");
+    if (hw.has_version) {
+        DebugLog::printf(" Marca / Tipo   : %s (0x%02X) / %s (0x%02X)",
+                         csafe_mfg_to_string(hw.mfg_id), hw.mfg_id,
+                         csafe_cid_to_string(hw.cid), hw.cid);
+        DebugLog::printf(" Modelo / FW    : Model 0x%02X | Consola v%u.%02u",
+                         hw.model, (unsigned int)hw.version, (unsigned int)hw.release);
+    } else {
+        DebugLog::println(" Marca / FW     : (Sin respuesta de GETVERSION 0x91)");
+    }
+    DebugLog::printf(" N. de Serie    : %s", hw.serial_str);
+    if (hw.has_units) {
+        DebugLog::printf(" Unidades       : %s (0x%02X)",
+                         (hw.units_code == 0) ? "Metrico" : "Imperial", hw.units_code);
+    }
+    if (hw.has_odometer) {
+        DebugLog::printf(" Odometro       : %.2f km (raw=%lu unit=0x%02X)",
+                         hw.odometer_km, (unsigned long)hw.odometer_raw, hw.odometer_unit);
+    }
+    if (hw.has_program) {
+        DebugLog::printf(" Programa       : ID=%u Nivel=%u",
+                         (unsigned int)hw.program_id, (unsigned int)hw.program_level);
+    }
+    DebugLog::printf(" ESP32 / BLE    : %s @ %u MHz | FTMS 0x1826 + RSC 0x1814",
+                     ESP.getChipModel(), (unsigned int)ESP.getCpuFreqMHz());
+    DebugLog::println("-------------------------------------------------------------");
 }

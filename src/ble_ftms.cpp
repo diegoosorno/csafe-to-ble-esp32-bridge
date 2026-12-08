@@ -5,6 +5,7 @@
 BLE_FTMS_Server::BLE_FTMS_Server()
     : _pServer(nullptr),
       _pFtmsService(nullptr),
+      _pRscService(nullptr),
       _pDevInfoService(nullptr),
       _pFeatureChar(nullptr),
       _pTreadmillDataChar(nullptr),
@@ -12,6 +13,9 @@ BLE_FTMS_Server::BLE_FTMS_Server()
       _pInclineRangeChar(nullptr),
       _pControlPointChar(nullptr),
       _pStatusChar(nullptr),
+      _pRscMeasurementChar(nullptr),
+      _pRscFeatureChar(nullptr),
+      _pRscLocationChar(nullptr),
       _cmdQueue(nullptr),
       _connectedCount(0),
       _controlGranted(false),
@@ -94,7 +98,32 @@ void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName, bool
     }
 
     // =========================================================================
-    // 3. Servicio Device Information (0x180A)
+    // 3. Servicio RSC (0x1814 - Running Speed and Cadence / Footpod)
+    // =========================================================================
+    _pRscService = _pServer->createService(NimBLEUUID((uint16_t)RSC_UUID16_SERVICE));
+
+    _pRscMeasurementChar = _pRscService->createCharacteristic(
+        NimBLEUUID((uint16_t)RSC_UUID16_MEASUREMENT),
+        NIMBLE_PROPERTY::NOTIFY
+    );
+
+    _pRscFeatureChar = _pRscService->createCharacteristic(
+        NimBLEUUID((uint16_t)RSC_UUID16_FEATURE),
+        NIMBLE_PROPERTY::READ
+    );
+    uint8_t rscFeatData[2];
+    size_t rscFeatLen = rsc_packet::buildRscFeaturePacket(rscFeatData, sizeof(rscFeatData));
+    _pRscFeatureChar->setValue(rscFeatData, rscFeatLen);
+
+    _pRscLocationChar = _pRscService->createCharacteristic(
+        NimBLEUUID((uint16_t)RSC_UUID16_SENSOR_LOCATION),
+        NIMBLE_PROPERTY::READ
+    );
+    uint8_t rscLoc = rsc_packet::RSC_SENSOR_LOCATION_OTHER;
+    _pRscLocationChar->setValue(&rscLoc, 1);
+
+    // =========================================================================
+    // 4. Servicio Device Information (0x180A)
     // =========================================================================
     _pDevInfoService = _pServer->createService(NimBLEUUID((uint16_t)DEVINFO_UUID16_SERVICE));
 
@@ -124,7 +153,11 @@ void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName, bool
 
     NimBLEAdvertisementData advData;
     advData.setFlags(0x06); // LE General Discoverable | BR/EDR Not Supported
-    advData.setCompleteServices(NimBLEUUID((uint16_t)FTMS_UUID16_SERVICE));
+    // Anuncia FTMS (0x1826) + RSC (0x1814) en 6 bytes (total ADV = 20B <= 31B)
+    advData.setCompleteServices16({
+        NimBLEUUID((uint16_t)FTMS_UUID16_SERVICE),
+        NimBLEUUID((uint16_t)RSC_UUID16_SERVICE)
+    });
 
     uint8_t svcData[3];
     size_t svcDataLen = ftms_packet::buildAdvertisingServiceData(svcData, sizeof(svcData));
@@ -145,7 +178,7 @@ void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName, bool
     pAdvertising->setMaxInterval(240);
     pAdvertising->start();
 
-    DebugLog::println("[BLE-FTMS] NimBLE FTMS activo (UUID 0x1826 + Service Data Treadmill 0x0001).");
+    DebugLog::println("[BLE-FTMS] NimBLE activo: FTMS (0x1826) + RSC Footpod (0x1814) + DevInfo (0x180A).");
 }
 
 void BLE_FTMS_Server::onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) {
@@ -188,13 +221,24 @@ void BLE_FTMS_Server::setAdvertisingPaused(bool paused) {
 }
 
 void BLE_FTMS_Server::notifyTreadmillData(const TreadmillTelemetry_t& telem) {
-    if (_connectedCount == 0 || _pTreadmillDataChar == nullptr) return;
+    if (_connectedCount == 0) return;
 
-    uint8_t packet[ftms_packet::TREADMILL_DATA_LEN];
-    size_t len = ftms_packet::buildTreadmillDataPacket(telem, packet, sizeof(packet));
-    if (len > 0) {
-        _pTreadmillDataChar->setValue(packet, len);
-        _pTreadmillDataChar->notify();
+    if (_pTreadmillDataChar != nullptr) {
+        uint8_t packet[ftms_packet::TREADMILL_DATA_LEN];
+        size_t len = ftms_packet::buildTreadmillDataPacket(telem, packet, sizeof(packet));
+        if (len > 0) {
+            _pTreadmillDataChar->setValue(packet, len);
+            _pTreadmillDataChar->notify();
+        }
+    }
+
+    if (_pRscMeasurementChar != nullptr) {
+        uint8_t rscPkt[rsc_packet::RSC_MEASUREMENT_LEN];
+        size_t rscLen = rsc_packet::buildRscMeasurementPacket(telem, rscPkt, sizeof(rscPkt));
+        if (rscLen > 0) {
+            _pRscMeasurementChar->setValue(rscPkt, rscLen);
+            _pRscMeasurementChar->notify();
+        }
     }
 }
 

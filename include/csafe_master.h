@@ -36,8 +36,10 @@ public:
     bool goFinished();
     bool stopBelt();
 
-    // Sondeo de metricas
+    // Sondeo de metricas e informacion de hardware
     bool pollAllMetrics();
+    bool queryHardwareInfo();
+    bool queryOdometer();
     bool queryStatus();
     bool querySpeed();
     bool queryIncline();
@@ -53,6 +55,7 @@ public:
     bool setTargetIncline(float incline_percent);
 
     const TreadmillTelemetry_t& getTelemetry() const { return _telemetry; }
+    const TreadmillHardwareInfo_t& getHardwareInfo() const { return _hwInfo; }
 
     static void printTelemetry(const TreadmillTelemetry_t& telem, Stream& out = Serial);
     static String telemetryToJSON(const TreadmillTelemetry_t& telem);
@@ -67,7 +70,8 @@ private:
     unsigned long _baud;
     bool _debugHex;
 
-    TreadmillTelemetry_t _telemetry;
+    TreadmillTelemetry_t    _telemetry;
+    TreadmillHardwareInfo_t _hwInfo;
 
     // Interpolacion suave de distancia metro-a-metro sincronizada con saltos de 10 m de CSAFE
     float    _smoothDistanceMeters;

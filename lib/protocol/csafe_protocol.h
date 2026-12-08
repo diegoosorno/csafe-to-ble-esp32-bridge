@@ -195,6 +195,77 @@ typedef struct {
     uint32_t timeouts;                   ///< Contador de timeouts sin respuesta
 } TreadmillTelemetry_t;
 
+// =============================================================================
+// Informacion de Hardware y Capacidades Detectadas por CSAFE
+// =============================================================================
+typedef struct {
+    bool     has_version;
+    uint8_t  mfg_id;          ///< Fabricante FitLinxx (ej. 0x09 = Life Fitness)
+    uint8_t  cid;             ///< Tipo de maquina (ej. 0x02 = Treadmill)
+    uint8_t  model;           ///< Codigo de modelo (ej. 0x29 = CLST)
+    uint8_t  version;         ///< Version mayor (ej. 1)
+    uint8_t  release;         ///< Release/revision (ej. 90 -> v1.90)
+
+    bool     has_units;
+    uint8_t  units_code;      ///< 0x00 = Metrico, 0x01 = Imperial
+
+    bool     has_serial;
+    char     serial_str[24];  ///< Numero de serie ASCII o "(No grabado)"
+
+    bool     has_odometer;
+    uint32_t odometer_raw;
+    uint8_t  odometer_unit;
+    double   odometer_km;     ///< Odometro acumulado de fabrica en km
+
+    bool     has_program;
+    uint8_t  program_id;
+    uint8_t  program_level;
+
+    // Capacidades CSAFE detectadas en vivo
+    bool     cap_probed;
+    bool     cap_version;
+    bool     cap_units;
+    bool     cap_serial;
+    bool     cap_odometer;
+    bool     cap_program;
+    bool     cap_speed;
+    bool     cap_grade;
+    bool     cap_time;
+    bool     cap_distance;
+    bool     cap_calories;
+    bool     cap_heart_rate;
+    bool     cap_power;
+    bool     cap_mets;
+    bool     cap_pace;
+    bool     cap_cadence;
+    bool     cap_vertical;
+    bool     cap_error_code;
+} TreadmillHardwareInfo_t;
+
+static inline const char* csafe_mfg_to_string(uint8_t mfg_id) {
+    switch (mfg_id) {
+        case 0x01: return "StairMaster";
+        case 0x02: return "True Fitness";
+        case 0x03: return "Cybex";
+        case 0x05: return "Precor";
+        case 0x09: return "Life Fitness";
+        case 0x0A: return "Star Trac";
+        case 0x16: return "Concept2";
+        default:   return "Desconocido";
+    }
+}
+
+static inline const char* csafe_cid_to_string(uint8_t cid) {
+    switch (cid) {
+        case 0x01: return "StairClimber";
+        case 0x02: return "Treadmill";
+        case 0x03: return "Bike";
+        case 0x04: return "Rower";
+        case 0x05: return "Elliptical";
+        default:   return "Fitness Equipment";
+    }
+}
+
 static inline const char* csafe_state_to_string(CSAFE_MachineState_t state) {
     switch (state) {
         case CSAFE_STATE_ERROR:   return "ERROR";
