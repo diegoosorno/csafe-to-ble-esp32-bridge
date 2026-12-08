@@ -190,9 +190,14 @@ bool CSAFEMaster::stopBelt() {
     bool ok2 = goFinished();
     vTaskDelay(pdMS_TO_TICKS(30));
     bool ok3 = goIdle();
+    bool ok4 = false;
+    if (!ok1 && !ok2 && !ok3) {
+        // Fallback: CSAFE_RESET (0x81) cuando la consola bloquea comandos en MANUAL
+        ok4 = reset();
+    }
     _telemetry.speed_kmh = 0.0f;
     _telemetry.speed_mph = 0.0f;
-    return ok1 || ok2 || ok3;
+    return ok1 || ok2 || ok3 || ok4;
 }
 
 bool CSAFEMaster::queryStatus() {

@@ -116,6 +116,14 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   </summary>
   <div class="cl-body">
     <div>
+      <div class="cl-ver">v3.5.0 <span>2026-12-08</span></div>
+      <ul>
+        <li><strong>Superficie FTMS v1.0 completa (7/7) para Kinni:</strong> nueva caracter&iacute;stica <code>0x2AD3</code> (Training Status <em>Idle / Pre-Workout / Manual / Post-Workout</em>) y eventos aut&oacute;nomos <code>0x2ADA</code> (Machine Status) en arranques/paradas f&iacute;sicas y de Control Point (con 15 ms de separaci&oacute;n tras <code>0x2AD9</code>).</li>
+        <li><strong>Telemetr&iacute;a <code>0x2ACD</code> conforme a Bluetooth SIG:</strong> reposo limpio sin fuga de <code>00:30:00</code> ni falso <code>0.80 km/h</code> pre-Intro, c&aacute;lculo real de <em>Ramp Angle</em> en grados y sentinels <code>0xFFFF</code>/<code>0xFF</code> en tasa cal&oacute;rica.</li>
+        <li><strong>Control Point <code>0x2AD9</code> estricto y honesto:</strong> exige <code>Request Control (0x00)</code> por defecto, valida rangos exactos y en modo Solo-Lectura responde <code>NOT_SUPPORTED</code> sin enviar escrituras CSAFE; simulador (<code>sim on</code>) 100% compatible con Kinni FTMS Checker (<em>Pause/Resume</em>, <em>Cold Start</em> seguro y <em>Reset</em>).</li>
+      </ul>
+    </div>
+    <div>
       <div class="cl-ver">v3.4.1 <span>2026-12-08</span></div>
       <ul>
         <li>Polling HTTP 100% secuencial en Web UI con prioridad inmediata para botones (<code>AbortController</code> cancela polls en curso al pulsar Start/Pause/STOP/flechas).</li>

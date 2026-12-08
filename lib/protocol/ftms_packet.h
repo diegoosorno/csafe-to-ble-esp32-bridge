@@ -16,6 +16,7 @@
 #define FTMS_UUID16_SERVICE             0x1826
 #define FTMS_UUID16_FEATURE             0x2ACC
 #define FTMS_UUID16_TREADMILL_DATA      0x2ACD
+#define FTMS_UUID16_TRAINING_STATUS     0x2AD3
 #define FTMS_UUID16_SPEED_RANGE         0x2AD4
 #define FTMS_UUID16_INCLINE_RANGE       0x2AD5
 #define FTMS_UUID16_CONTROL_POINT       0x2AD9
@@ -56,6 +57,15 @@
 #define FTMS_STATUS_TARGET_INCLINE_CHG  0x06
 
 // =============================================================================
+// Valores de Training Status (0x2AD3 - Bluetooth SIG FTMS v1.0 Sec. 4.10)
+// =============================================================================
+#define FTMS_TRAIN_STATUS_OTHER         0x00
+#define FTMS_TRAIN_STATUS_IDLE          0x01
+#define FTMS_TRAIN_STATUS_MANUAL        0x0D
+#define FTMS_TRAIN_STATUS_PRE_WORKOUT   0x0E
+#define FTMS_TRAIN_STATUS_POST_WORKOUT  0x0F
+
+// =============================================================================
 // Constantes de Rango y Capacidades de la Caminadora Life Fitness CLST-DMHXX-01
 // =============================================================================
 namespace ftms_packet {
@@ -91,7 +101,13 @@ size_t buildSpeedRangePacket(uint8_t* outBuf, size_t maxLen);
 size_t buildInclineRangePacket(uint8_t* outBuf, size_t maxLen);
 size_t buildAdvertisingServiceData(uint8_t* outBuf, size_t maxLen);
 size_t buildTreadmillDataPacket(const TreadmillTelemetry_t& telem, uint8_t* outBuf, size_t maxLen);
+size_t buildTrainingStatusPacket(uint8_t statusCode, uint8_t* outBuf, size_t maxLen);
 
+bool    isTreadmillMoving(const TreadmillTelemetry_t& telem);
+uint8_t deriveTrainingStatus(const TreadmillTelemetry_t& telem);
+
+bool isSpeedRawValid(uint16_t raw_speed_0_01_kmh);
+bool isInclineRawValid(int16_t raw_incline_0_1_pct);
 bool isSpeedTargetValid(float speed_kmh);
 bool isInclineTargetValid(float incline_pct);
 

@@ -6,6 +6,24 @@ Repositorio oficial: [diegoosorno/csafe-to-ble-esp32-bridge](https://github.com/
 
 ---
 
+## [3.5.0] - 2026-12-08
+### Añadido
+- **Superficie Bluetooth SIG FTMS v1.0 completa (7/7 características) para Kinni:**
+  - Nueva característica **`0x2AD3` Training Status** (`READ | NOTIFY`) con sincronización automática de estados (`0x01 Idle`, `0x0E Pre-Workout`, `0x0D Manual Mode`, `0x0F Post-Workout`).
+  - Eventos autónomos en **`0x2ADA` Fitness Machine Status** al detectar inicios, pausas o paradas desde la consola física o desde el Control Point, con separación de `15 ms` tras la indicación `0x2AD9` para evitar pérdidas en Android/Kinni.
+- **Validación exacta entera de rangos (`isSpeedRawValid` / `isInclineRawValid`)** en `lib/protocol/ftms_packet.h/.cpp` y nuevas pruebas unitarias en `test/test_protocol/test_main.cpp`.
+
+### Corregido
+- **Telemetría `0x2ACD` (y RSC `0x2A53`) limpia en reposo:** cero estricto de velocidad, distancia, calorías y tiempo en `IDLE`/`READY`/`HAVE_ID`/`ERROR` (elimina la fuga del tiempo objetivo `00:30:00` = `1800 s` de la consola Life Fitness) y filtrado del falso `0.80 km/h` previo a pulsar Intro en `IN_USE`.
+- **Conformidad Bluetooth SIG FTMS v1.0 en `0x2ACD`:** cálculo real del **Ramp Angle Setting** (`atan(grade/100)` en `0.1°`) y uso de sentinels `0xFFFF`/`0xFF` (*Data Not Available*) en tasa calórica por hora/minuto cuando no hay tasa válida.
+- **Control Point `0x2AD9` estricto y 100% honesto (Kinni Stage 3.8):**
+  - Verificación estricta de `Request Control (0x00)` activada por defecto (`0x05 Control Not Permitted` si no se solicitó control).
+  - En modo Telemetría Solo-Lectura (`ftms control off`, recomendado para Life Fitness CLST real), `0x2AD9` acepta `Request Control` para un *handshake* limpio y responde `0x02 Op Code Not Supported` a todos los comandos de control/objetivo, evitando bloqueos, avisos de peso y *timeouts* CSAFE.
+- **Simulador (`TreadmillSimulator`) listo para Kinni FTMS Checker (`sim on` + `ftms control on`):** `Set Speed` en reposo o tras `Stop` ya no arranca el tapiz sin `Start`, `Pause`/`Resume` conservan velocidad y métricas acumuladas, `Stop` reinicia acumuladores preservando inclinación y `Reset` limpia todo.
+- **Fallback de parada CSAFE (`CSAFEMaster::stopBelt()`):** si `SETSPEED 0` / `GOFINISHED` / `GOIDLE` son bloqueados por la consola en `MANUAL`, recurre a `CSAFE_RESET (0x81)`.
+
+---
+
 ## [3.4.1] - 2026-12-08
 ### Corregido
 - **Prioridad inmediata de botones en la Web UI (`src/wifi_debug.cpp`):** reemplazados los tres `setInterval` paralelos por un único bucle HTTP secuencial (`pollLoop`) con `AbortController`; al pulsar `Start`, `Pause`, `STOP` o las flechas, se cancela cualquier *poll* en vuelo para que `POST /api/cmd` llegue de inmediato al `WebServer` mono-hilo del ESP32.

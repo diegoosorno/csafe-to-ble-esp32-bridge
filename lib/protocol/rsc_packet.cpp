@@ -13,10 +13,16 @@ size_t buildRscFeaturePacket(uint8_t* outBuf, size_t maxLen) {
 size_t buildRscMeasurementPacket(const TreadmillTelemetry_t& telem, uint8_t* outBuf, size_t maxLen) {
     if (outBuf == nullptr || maxLen < RSC_MEASUREMENT_LEN) return 0;
 
-    bool is_active = (telem.state == CSAFE_STATE_IN_USE ||
-                      telem.state == CSAFE_STATE_MANUAL ||
-                      telem.state == CSAFE_STATE_OFFLINE);
-    float effective_kmh = (is_active && telem.speed_kmh > 0.0f) ? telem.speed_kmh : 0.0f;
+    const bool is_rest_zero = (telem.state == CSAFE_STATE_IDLE ||
+                               telem.state == CSAFE_STATE_READY ||
+                               telem.state == CSAFE_STATE_HAVE_ID ||
+                               telem.state == CSAFE_STATE_ERROR);
+    const bool is_moving = (telem.speed_kmh >= 0.05f) &&
+                           (telem.state == CSAFE_STATE_MANUAL ||
+                            telem.state == CSAFE_STATE_OFFLINE ||
+                            (telem.state == CSAFE_STATE_IN_USE &&
+                             (telem.is_simulated || telem.total_time_seconds > 0 || telem.distance_meters > 0)));
+    float effective_kmh = is_moving ? telem.speed_kmh : 0.0f;
 
     // 1. Flags (1 byte):
     //    Bit 0 (0x01): Instantaneous Stride Length Present = 0
@@ -33,14 +39,17 @@ size_t buildRscMeasurementPacket(const TreadmillTelemetry_t& telem, uint8_t* out
     uint16_t speed_raw = (scaled > 65535.0f) ? 65535U : (uint16_t)lroundf(scaled);
 
     // 3. Instantaneous Cadence (uint8, pasos por minuto; 0 si la consola no reporta cadencia)
-    uint8_t cadence = (telem.cadence_spm > 255U) ? 255U : (uint8_t)telem.cadence_spm;
+    uint8_t cadence = (is_moving && telem.cadence_spm > 0U)
+        ? ((telem.cadence_spm > 255U) ? 255U : (uint8_t)telem.cadence_spm) : 0U;
 
     // 4. Total Distance (uint32 LE, unidades de 1/10 m = decimetros)
     uint32_t dist_dm = 0;
-    if (telem.distance_km > 0.0f) {
-        dist_dm = (uint32_t)lroundf(telem.distance_km * 10000.0f);
-    } else if (telem.distance_meters > 0) {
-        dist_dm = telem.distance_meters * 10U;
+    if (!is_rest_zero) {
+        if (telem.distance_km > 0.0f) {
+            dist_dm = (uint32_t)lroundf(telem.distance_km * 10000.0f);
+        } else if (telem.distance_meters > 0) {
+            dist_dm = telem.distance_meters * 10U;
+        }
     }
 
     outBuf[0] = flags;

@@ -30,12 +30,16 @@ public:
 
     void notifyTreadmillData(const TreadmillTelemetry_t& telem);
     void notifyStatus(uint8_t statusCode, const uint8_t* params = nullptr, size_t paramLen = 0);
+    void updateTrainingStatus(uint8_t statusCode, bool forceNotify = false);
+    void syncTelemetryState(const TreadmillTelemetry_t& telem, bool suppressMotionStatus = false);
 
     /**
      * @brief Completa una orden previamente encolada desde el Control Point,
-     *        enviando la indicacion de resultado (0x2AD9) y notificacion de estado (0x2ADA).
+     *        enviando la indicacion de resultado (0x2AD9), notificacion de estado (0x2ADA)
+     *        y sincronizacion de Training Status (0x2AD3).
      */
-    void completeControlCommand(const BridgeCommand& cmd, bool success);
+    void completeControlCommand(const BridgeCommand& cmd, bool success,
+                                const TreadmillTelemetry_t& currentTelem);
 
     bool isClientConnected() const { return _connectedCount > 0; }
     uint8_t getConnectedCount() const { return _connectedCount; }
@@ -53,6 +57,7 @@ private:
 
     NimBLECharacteristic* _pFeatureChar;
     NimBLECharacteristic* _pTreadmillDataChar;
+    NimBLECharacteristic* _pTrainingStatusChar;
     NimBLECharacteristic* _pSpeedRangeChar;
     NimBLECharacteristic* _pInclineRangeChar;
     NimBLECharacteristic* _pControlPointChar;
@@ -69,6 +74,9 @@ private:
     bool                  _controlEnabled;
     bool                  _strictControlCheck;
     bool                  _advertisingPaused;
+    uint8_t               _lastTrainingStatus;
+    bool                  _wasMoving;
+    bool                  _telemetryInitialized;
     String                _deviceName;
 
     // Callbacks NimBLE-Arduino 2.x

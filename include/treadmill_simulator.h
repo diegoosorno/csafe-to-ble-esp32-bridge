@@ -19,7 +19,7 @@ public:
 
     void update(uint32_t now_ms);
 
-    bool setTargetSpeed(float speed_kmh);
+    bool setTargetSpeed(float speed_kmh, bool allowAutoStart = false);
     bool setTargetIncline(float incline_pct);
     bool setHeartRate(uint8_t bpm);
     bool startOrResume();
@@ -35,5 +35,7 @@ private:
     float _accumDistanceM;
     float _accumTimeSec;
     float _accumCalories;
+    float _pausedSpeedKmh;
+    float _presetSpeedKmh;
     TreadmillTelemetry_t _telemetry;
 };

@@ -9,6 +9,7 @@ BLE_FTMS_Server::BLE_FTMS_Server()
       _pDevInfoService(nullptr),
       _pFeatureChar(nullptr),
       _pTreadmillDataChar(nullptr),
+      _pTrainingStatusChar(nullptr),
       _pSpeedRangeChar(nullptr),
       _pInclineRangeChar(nullptr),
       _pControlPointChar(nullptr),
@@ -20,8 +21,11 @@ BLE_FTMS_Server::BLE_FTMS_Server()
       _connectedCount(0),
       _controlGranted(false),
       _controlEnabled(false),
-      _strictControlCheck(false),
+      _strictControlCheck(true),
       _advertisingPaused(false),
+      _lastTrainingStatus(FTMS_TRAIN_STATUS_IDLE),
+      _wasMoving(false),
+      _telemetryInitialized(false),
       _deviceName("LifeFitness-CLST") {
 }
 
@@ -66,7 +70,18 @@ void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName, bool
         NIMBLE_PROPERTY::NOTIFY
     );
 
-    // 2.3 Fitness Machine Status (0x2ADA) - NOTIFY
+    // 2.3 Training Status (0x2AD3) - READ | NOTIFY (Bluetooth SIG FTMS v1.0 Sec. 4.10)
+    _pTrainingStatusChar = _pFtmsService->createCharacteristic(
+        NimBLEUUID((uint16_t)FTMS_UUID16_TRAINING_STATUS),
+        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY
+    );
+    uint8_t trainStatusInit[2];
+    size_t trainStatusLen = ftms_packet::buildTrainingStatusPacket(
+        FTMS_TRAIN_STATUS_IDLE, trainStatusInit, sizeof(trainStatusInit));
+    _pTrainingStatusChar->setValue(trainStatusInit, trainStatusLen);
+    _lastTrainingStatus = FTMS_TRAIN_STATUS_IDLE;
+
+    // 2.4 Fitness Machine Status (0x2ADA) - NOTIFY
     _pStatusChar = _pFtmsService->createCharacteristic(
         NimBLEUUID((uint16_t)FTMS_UUID16_STATUS),
         NIMBLE_PROPERTY::NOTIFY
@@ -219,7 +234,50 @@ void BLE_FTMS_Server::setAdvertisingPaused(bool paused) {
     }
 }
 
+void BLE_FTMS_Server::updateTrainingStatus(uint8_t statusCode, bool forceNotify) {
+    if (_pTrainingStatusChar == nullptr) return;
+    if (!forceNotify && statusCode == _lastTrainingStatus) return;
+
+    _lastTrainingStatus = statusCode;
+    uint8_t pkt[2];
+    size_t len = ftms_packet::buildTrainingStatusPacket(statusCode, pkt, sizeof(pkt));
+    if (len > 0) {
+        _pTrainingStatusChar->setValue(pkt, len);
+        if (_connectedCount > 0) {
+            _pTrainingStatusChar->notify();
+        }
+    }
+}
+
+void BLE_FTMS_Server::syncTelemetryState(const TreadmillTelemetry_t& telem, bool suppressMotionStatus) {
+    const bool isMoving = ftms_packet::isTreadmillMoving(telem);
+    const uint8_t trainStatus = ftms_packet::deriveTrainingStatus(telem);
+
+    updateTrainingStatus(trainStatus, false);
+
+    if (!_telemetryInitialized) {
+        _wasMoving = isMoving;
+        _telemetryInitialized = true;
+        return;
+    }
+
+    if (!suppressMotionStatus && _connectedCount > 0) {
+        if (!_wasMoving && isMoving) {
+            notifyStatus(FTMS_STATUS_STARTED_OR_RESUMED);
+        } else if (_wasMoving && !isMoving) {
+            uint8_t stopParam = (telem.state == CSAFE_STATE_PAUSE) ? 0x02 : 0x01;
+            notifyStatus(FTMS_STATUS_STOPPED_OR_PAUSED, &stopParam, 1);
+        }
+    }
+
+    _wasMoving = isMoving;
+}
+
 void BLE_FTMS_Server::notifyTreadmillData(const TreadmillTelemetry_t& telem) {
+    // Mantener 0x2AD3 (Training Status) actualizado incluso sin clientes conectados
+    // para que cualquier lectura inicial (Stage 2.5 Kinni) refleje el estado real.
+    syncTelemetryState(telem, false);
+
     if (_connectedCount == 0) return;
 
     if (_pTreadmillDataChar != nullptr) {
@@ -281,13 +339,18 @@ void BLE_FTMS_Server::sendControlPointResponse(uint8_t requestOpCode, uint8_t re
     _pControlPointChar->indicate();
 }
 
-void BLE_FTMS_Server::completeControlCommand(const BridgeCommand& cmd, bool success) {
+void BLE_FTMS_Server::completeControlCommand(const BridgeCommand& cmd, bool success,
+                                             const TreadmillTelemetry_t& currentTelem) {
     sendControlPointResponse(
         cmd.ftmsOpCode,
         success ? FTMS_CP_RES_SUCCESS : FTMS_CP_RES_OPERATION_FAILED
     );
 
     if (!success) return;
+
+    // Breve separacion entre Indication (0x2AD9) y Status Notification (0x2ADA)
+    // para que el stack BLE de Android/Kinni no pierda el evento de estado.
+    vTaskDelay(pdMS_TO_TICKS(15));
 
     switch (cmd.type) {
         case BridgeCommandType::RESET:
@@ -311,6 +374,9 @@ void BLE_FTMS_Server::completeControlCommand(const BridgeCommand& cmd, bool succ
         default:
             break;
     }
+
+    // Actualizar 0x2AD3 (Training Status) y marcar _wasMoving sin duplicar 0x2ADA
+    syncTelemetryState(currentTelem, true);
 }
 
 void BLE_FTMS_Server::handleControlPointWrite(const uint8_t* data, size_t len) {
@@ -319,6 +385,10 @@ void BLE_FTMS_Server::handleControlPointWrite(const uint8_t* data, size_t len) {
     uint8_t opCode = data[0];
 
     if (opCode == FTMS_CP_OP_REQUEST_CONTROL) {
+        if (len != 1) {
+            sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
+            return;
+        }
         _controlGranted = true;
         sendControlPointResponse(opCode, FTMS_CP_RES_SUCCESS);
         return;
@@ -326,6 +396,14 @@ void BLE_FTMS_Server::handleControlPointWrite(const uint8_t* data, size_t len) {
 
     if (_strictControlCheck && !_controlGranted) {
         sendControlPointResponse(opCode, FTMS_CP_RES_CONTROL_NOT_PERM);
+        return;
+    }
+
+    // En modo Telemetria Solo-Lectura (recomendado para Life Fitness CLST real),
+    // 0x2ACC declara Target Settings = 0 y todos los comandos de control responden
+    // honestamente OP_CODE_NOT_SUPPORTED (0x02) sin enviar escrituras CSAFE a la consola.
+    if (!_controlEnabled) {
+        sendControlPointResponse(opCode, FTMS_CP_RES_NOT_SUPPORTED);
         return;
     }
 
@@ -339,26 +417,25 @@ void BLE_FTMS_Server::handleControlPointWrite(const uint8_t* data, size_t len) {
 
     switch (opCode) {
         case FTMS_CP_OP_RESET:
+            if (len != 1) {
+                sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
+                return;
+            }
             cmd.type = BridgeCommandType::RESET;
             break;
 
         case FTMS_CP_OP_SET_TARGET_SPEED: {
-            if (!_controlEnabled) {
-                sendControlPointResponse(opCode, FTMS_CP_RES_NOT_SUPPORTED);
-                return;
-            }
-            if (len < 3) {
+            if (len != 3) {
                 sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
                 return;
             }
             uint16_t raw_speed = (uint16_t)data[1] | ((uint16_t)data[2] << 8);
-            float speed_kmh = (float)raw_speed / 100.0f;
-            if (!ftms_packet::isSpeedTargetValid(speed_kmh)) {
+            if (!ftms_packet::isSpeedRawValid(raw_speed)) {
                 sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
                 return;
             }
             cmd.type = BridgeCommandType::SET_SPEED;
-            cmd.value = speed_kmh;
+            cmd.value = (float)raw_speed / 100.0f;
             cmd.rawParam[0] = data[1];
             cmd.rawParam[1] = data[2];
             cmd.rawParamLen = 2;
@@ -366,22 +443,17 @@ void BLE_FTMS_Server::handleControlPointWrite(const uint8_t* data, size_t len) {
         }
 
         case FTMS_CP_OP_SET_TARGET_INCLINE: {
-            if (!_controlEnabled) {
-                sendControlPointResponse(opCode, FTMS_CP_RES_NOT_SUPPORTED);
-                return;
-            }
-            if (len < 3) {
+            if (len != 3) {
                 sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
                 return;
             }
             int16_t raw_incline = (int16_t)((uint16_t)data[1] | ((uint16_t)data[2] << 8));
-            float incline_pct = (float)raw_incline / 10.0f;
-            if (!ftms_packet::isInclineTargetValid(incline_pct)) {
+            if (!ftms_packet::isInclineRawValid(raw_incline)) {
                 sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
                 return;
             }
             cmd.type = BridgeCommandType::SET_INCLINE;
-            cmd.value = incline_pct;
+            cmd.value = (float)raw_incline / 10.0f;
             cmd.rawParam[0] = data[1];
             cmd.rawParam[1] = data[2];
             cmd.rawParamLen = 2;
@@ -389,11 +461,19 @@ void BLE_FTMS_Server::handleControlPointWrite(const uint8_t* data, size_t len) {
         }
 
         case FTMS_CP_OP_START_OR_RESUME:
+            if (len != 1) {
+                sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
+                return;
+            }
             cmd.type = BridgeCommandType::START_RESUME;
             break;
 
         case FTMS_CP_OP_STOP_OR_PAUSE: {
-            uint8_t flag = (len >= 2) ? data[1] : 0x01; // 0x01 = Stop, 0x02 = Pause
+            if (len > 2) {
+                sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
+                return;
+            }
+            uint8_t flag = (len == 2) ? data[1] : 0x01; // 0x01 = Stop, 0x02 = Pause
             if (flag != 0x01 && flag != 0x02) {
                 sendControlPointResponse(opCode, FTMS_CP_RES_INVALID_PARAMETER);
                 return;

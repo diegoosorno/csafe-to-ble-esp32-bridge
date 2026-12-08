@@ -213,18 +213,68 @@ void test_ftms_treadmill_data_packet_19_bytes(void) {
     TEST_ASSERT_EQUAL_UINT16(1050, (uint16_t)pkt[2] | ((uint16_t)pkt[3] << 8));
     // Distance = 2450 (0x000992)
     TEST_ASSERT_EQUAL_UINT32(2450, (uint32_t)pkt[4] | ((uint32_t)pkt[5] << 8) | ((uint32_t)pkt[6] << 16));
-    // Incline = 35 (3.5%)
+    // Incline = 35 (3.5%), Ramp Angle = atan(0.035)*180/PI = 2.00 deg -> 20 (0.1 deg)
     TEST_ASSERT_EQUAL_INT16(35, (int16_t)((uint16_t)pkt[7] | ((uint16_t)pkt[8] << 8)));
+    TEST_ASSERT_EQUAL_INT16(20, (int16_t)((uint16_t)pkt[9] | ((uint16_t)pkt[10] << 8)));
     // HR = 145
     TEST_ASSERT_EQUAL_UINT8(145, pkt[16]);
     // Elapsed = 840
     TEST_ASSERT_EQUAL_UINT16(840, (uint16_t)pkt[17] | ((uint16_t)pkt[18] << 8));
 
-    // En reposo (IDLE) debe forzar velocidad a 0.00 km/h
+    // En reposo (IDLE) debe forzar velocidad, distancia, calorias y tiempo a 0 (evita fuga 00:30:00)
+    // y usar sentinels 0xFFFF / 0xFF en Energy Per Hour / Minute segun FTMS v1.0 Sec. 4.3.1.9
     t.state = CSAFE_STATE_IDLE;
+    t.total_time_seconds = 1800;
     len = ftms_packet::buildTreadmillDataPacket(t, pkt, sizeof(pkt));
     TEST_ASSERT_EQUAL_UINT32(19, len);
     TEST_ASSERT_EQUAL_UINT16(0, (uint16_t)pkt[2] | ((uint16_t)pkt[3] << 8));
+    TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)pkt[4] | ((uint32_t)pkt[5] << 8) | ((uint32_t)pkt[6] << 16));
+    TEST_ASSERT_EQUAL_UINT16(0, (uint16_t)pkt[11] | ((uint16_t)pkt[12] << 8));
+    TEST_ASSERT_EQUAL_HEX16(0xFFFF, (uint16_t)pkt[13] | ((uint16_t)pkt[14] << 8));
+    TEST_ASSERT_EQUAL_HEX8(0xFF, pkt[15]);
+    TEST_ASSERT_EQUAL_UINT16(0, (uint16_t)pkt[17] | ((uint16_t)pkt[18] << 8));
+}
+
+void test_ftms_training_status_and_preworkout_hold(void) {
+    TreadmillTelemetry_t t;
+    csafe_codec::initTelemetry(t);
+
+    // 1. IDLE -> Training Status = Idle (0x01)
+    t.state = CSAFE_STATE_IDLE;
+    TEST_ASSERT_FALSE(ftms_packet::isTreadmillMoving(t));
+    TEST_ASSERT_EQUAL_HEX8(FTMS_TRAIN_STATUS_IDLE, ftms_packet::deriveTrainingStatus(t));
+
+    // 2. IN_USE real esperando pulsar Intro (0.80 km/h pero time=0 y dist=0) -> NO en movimiento, Pre-Workout (0x0E)
+    t.state = CSAFE_STATE_IN_USE;
+    t.is_simulated = false;
+    t.speed_kmh = 0.80f;
+    t.total_time_seconds = 0;
+    t.distance_meters = 0;
+    TEST_ASSERT_FALSE(ftms_packet::isTreadmillMoving(t));
+    TEST_ASSERT_EQUAL_HEX8(FTMS_TRAIN_STATUS_PRE_WORKOUT, ftms_packet::deriveTrainingStatus(t));
+
+    // 3. En marcha real (MANUAL o Quick Start OFFLINE) -> Manual Mode (0x0D)
+    t.state = CSAFE_STATE_OFFLINE;
+    t.speed_kmh = 6.0f;
+    TEST_ASSERT_TRUE(ftms_packet::isTreadmillMoving(t));
+    TEST_ASSERT_EQUAL_HEX8(FTMS_TRAIN_STATUS_MANUAL, ftms_packet::deriveTrainingStatus(t));
+
+    uint8_t tsPkt[2];
+    TEST_ASSERT_EQUAL_UINT32(2, ftms_packet::buildTrainingStatusPacket(FTMS_TRAIN_STATUS_MANUAL, tsPkt, sizeof(tsPkt)));
+    TEST_ASSERT_EQUAL_HEX8(0x00, tsPkt[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x0D, tsPkt[1]);
+
+    // 4. Validacion exacta entera de rangos (0x2AD4 / 0x2AD5)
+    TEST_ASSERT_TRUE(ftms_packet::isSpeedRawValid(0));
+    TEST_ASSERT_TRUE(ftms_packet::isSpeedRawValid(80));
+    TEST_ASSERT_TRUE(ftms_packet::isSpeedRawValid(2000));
+    TEST_ASSERT_FALSE(ftms_packet::isSpeedRawValid(70));
+    TEST_ASSERT_FALSE(ftms_packet::isSpeedRawValid(2010));
+
+    TEST_ASSERT_TRUE(ftms_packet::isInclineRawValid(0));
+    TEST_ASSERT_TRUE(ftms_packet::isInclineRawValid(150));
+    TEST_ASSERT_FALSE(ftms_packet::isInclineRawValid(-5));
+    TEST_ASSERT_FALSE(ftms_packet::isInclineRawValid(155));
 }
 
 void test_ftms_features_ranges_and_advertising(void) {
@@ -347,6 +397,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_csafe_build_set_speed_and_incline_adaptive);
     RUN_TEST(test_csafe_real_lifefitness_clst_quickstart_frame);
     RUN_TEST(test_ftms_treadmill_data_packet_19_bytes);
+    RUN_TEST(test_ftms_training_status_and_preworkout_hold);
     RUN_TEST(test_ftms_features_ranges_and_advertising);
     RUN_TEST(test_rsc_measurement_and_feature_packets);
     RUN_TEST(test_csafe_parse_real_lifefitness_hardware_info);

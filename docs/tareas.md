@@ -2,7 +2,7 @@
 
 **Proyecto:** Pasarela de Comunicación CSAFE a BLE FTMS para Caminadora CLST-DMHXX-01  
 **Dispositivo:** ESP32 WROOM-32 + Transceptor MAX3232  
-**Última Actualización:** 2026-12-08 (Versión 3.4.0 - Secuencia Atómica FitLinxx con SETUSERINFO 0x2B + ACK 0x80 en Escrituras)  
+**Última Actualización:** 2026-12-08 (Versión 3.5.0 - Conformidad Completa Bluetooth SIG FTMS v1.0 y Kinni)  
 
 ---
 
@@ -22,7 +22,8 @@
 | **Fase 10** | Debug Remoto por Wi-Fi (Consola Web, Telnet, mDNS, OTA y NVS) | ✅ **Completado** |
 | **Fase 11** | Validación Real Life Fitness CLST, HTTP OTA, Distancia Fluida, Multiconexión BLE y Web UI v3.2 | ✅ **Completado** |
 | **Fase 12** | Servicio BLE RSC (`0x1814`) + Panel de Información del Hardware y Capabilities CSAFE (`v3.3.0`) | ✅ **Completado** |
-| **Fase 13** | Secuencia Atómica FitLinxx (`SETUSERINFO 0x2B` + NVS) y ACK `+0x80` en Escrituras CSAFE (`v3.4.0`) | ✅ **Completado** |
+| **Fase 13** | Secuencia Atómica FitLinxx (`SETUSERINFO 0x2B` + NVS) y ACK `+0x80` en Escrituras CSAFE (`v3.4.0`–`v3.4.1`) | ✅ **Completado** |
+| **Fase 14** | Conformidad Completa Bluetooth SIG FTMS v1.0 (`0x2AD3`, `0x2ADA` autónomo, `0x2ACD` limpio, Control Point estricto) y Simulador Kinni (`v3.5.0`) | ✅ **Completado** |
 
 ---
 
@@ -89,6 +90,12 @@
 - [x] **T12.2:** Añadir `TreadmillHardwareInfo_t`, parser de `GETVERSION`/`GETUNITS`/`GETSERIAL`/`GETODOMETER`/`GETPROGRAM` y detección de capabilities CSAFE, con consulta automática al conectar y refresco de odómetro cada 60 s.
 - [x] **T12.3:** Exponer endpoint `GET /api/hardware`, comando CLI `hwinfo` y apartado visual **Información del Hardware** en la Web UI.
 
-### Fase 13: Secuencia Atómica FitLinxx y Escrituras CSAFE con ACK (v3.4.0)
+### Fase 13: Secuencia Atómica FitLinxx y Escrituras CSAFE con ACK (v3.4.0 – v3.4.1)
 - [x] **T13.1:** Implementar `buildSetUserInfoPayload()` (`0x2B`, unidad `0x27` kg) y persistencia NVS (`user set <kg> [edad] [M|F]`, por defecto `70 kg / 35 años / M`).
 - [x] **T13.2:** Anexar `CSAFE_GETSTATUS_CMD (0x80)` a `SETSPEED`, `SETGRADE` y `SETUSERINFO` y unificar la secuencia atómica `GOIDLE → GOHAVEID → SETUSERINFO → GOINUSE` en `CSAFEMaster::goInUse()`.
+- [x] **T13.3:** Polling HTTP secuencial con `AbortController` en la Web UI para prioridad inmediata de botones (`v3.4.1`).
+
+### Fase 14: Conformidad Completa Bluetooth SIG FTMS v1.0 y Kinni (v3.5.0)
+- [x] **T14.1:** Añadir característica **`0x2AD3` Training Status** (`READ | NOTIFY`) y eventos autónomos en **`0x2ADA` Machine Status** con separación de `15 ms` tras `0x2AD9`.
+- [x] **T14.2:** Limpiar telemetría en reposo (`0x2ACD` y `0x2A53`, sin fuga de `00:30:00` ni falso `0.80 km/h` pre-Intro), calcular **Ramp Angle** real y aplicar sentinels `0xFFFF`/`0xFF` en tasa calórica.
+- [x] **T14.3:** Activar verificación estricta de `Request Control (0x00)`, alinear modo Solo-Lectura (`0x02 NOT_SUPPORTED` en `0x2AD9`) y adaptar `TreadmillSimulator` para superar el 100% del **Kinni FTMS Checker** en modo `sim on` + `ftms control on`.

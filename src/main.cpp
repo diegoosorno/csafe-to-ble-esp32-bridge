@@ -119,7 +119,7 @@ void processBleCommandQueue() {
     BridgeCommand cmd;
     while (xQueueReceive(bleCmdQueue, &cmd, 0) == pdTRUE) {
         bool ok = executeBridgeCommand(cmd);
-        ftmsServer.completeControlCommand(cmd, ok);
+        ftmsServer.completeControlCommand(cmd, ok, getActiveTelemetry());
     }
 }
 
@@ -131,7 +131,7 @@ bool executeBridgeCommand(const BridgeCommand& cmd) {
                 return simulator.reset();
             case BridgeCommandType::SET_SPEED:
                 DebugLog::printf("[SIM-BRIDGE] SetSpeed -> %.2f km/h", cmd.value);
-                return simulator.setTargetSpeed(cmd.value);
+                return simulator.setTargetSpeed(cmd.value, false);
             case BridgeCommandType::SET_INCLINE:
                 DebugLog::printf("[SIM-BRIDGE] SetIncline -> %.1f %%", cmd.value);
                 return simulator.setTargetIncline(cmd.value);
@@ -242,12 +242,10 @@ void loop() {
         }
     }
 
-    // 5. Notificacion BLE FTMS (0x2ACD) siempre activa a 2 Hz
+    // 5. Notificacion BLE FTMS (0x2ACD + 0x2AD3 + 0x2ADA) y RSC (0x2A53) a 2 Hz
     if (now - lastBleNotifyTime >= BLE_NOTIFY_INTERVAL) {
         lastBleNotifyTime = now;
-        if (ftmsServer.isClientConnected()) {
-            ftmsServer.notifyTreadmillData(getActiveTelemetry());
-        }
+        ftmsServer.notifyTreadmillData(getActiveTelemetry());
     }
 
     // 6. Log periodico resumido (visible en USB, Web UI y Telnet)
@@ -338,7 +336,7 @@ String buildWebHardwareJSON() {
         "\"ble_max_clients\":%u,"
         "\"ftms_control\":%s,"
         "\"rsc_enabled\":%s,"
-        "\"ble_services\":[\"FTMS 0x1826\",\"RSC 0x1814\",\"DevInfo 0x180A\"],"
+        "\"ble_services\":[\"FTMS 0x1826 (7/7)\",\"RSC 0x1814\",\"DevInfo 0x180A\"],"
         "\"user_weight_kg\":%u,\"user_age\":%u,\"user_gender\":\"%s\""
         "}}",
         hw.cap_probed ? "true" : "false",
@@ -514,9 +512,9 @@ void executeCLICommand(const String& rawInput) {
     } else if (input.equalsIgnoreCase("idle")) {
         if (simulator.isEnabled()) simulator.stop(); else csafe.goIdle();
         DebugLog::println("[CLI] GO_IDLE enviado.");
-    } else if (input.equalsIgnoreCase("ready")) {
-        csafe.goReady();
-        DebugLog::println("[CLI] GO_READY enviado.");
+    } else if (input.equalsIgnoreCase("ready") || input.equalsIgnoreCase("pause")) {
+        if (simulator.isEnabled()) simulator.pause(); else csafe.goReady();
+        DebugLog::println("[CLI] PAUSE / GO_READY enviado.");
     } else if (input.equalsIgnoreCase("inuse")) {
         if (simulator.isEnabled()) simulator.startOrResume(); else csafe.goInUse();
         DebugLog::println("[CLI] GO_IN_USE enviado.");
@@ -529,7 +527,7 @@ void executeCLICommand(const String& rawInput) {
             DebugLog::printf("[CLI] Velocidad fuera de rango (0.0 o %.1f-%.1f km/h).",
                              ftms_packet::SPEED_MIN_KMH, ftms_packet::SPEED_MAX_KMH);
         } else {
-            bool ok = simulator.isEnabled() ? simulator.setTargetSpeed(speed) : csafe.setTargetSpeed(speed);
+            bool ok = simulator.isEnabled() ? simulator.setTargetSpeed(speed, true) : csafe.setTargetSpeed(speed);
             DebugLog::printf("[CLI] Velocidad %.2f km/h -> %s", speed, ok ? "OK" : "ERROR");
         }
     } else if (input.startsWith("incline ") || input.startsWith("inc ")) {

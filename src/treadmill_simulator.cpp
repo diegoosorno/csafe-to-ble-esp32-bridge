@@ -7,7 +7,9 @@ TreadmillSimulator::TreadmillSimulator()
       _lastUpdateMs(0),
       _accumDistanceM(0.0f),
       _accumTimeSec(0.0f),
-      _accumCalories(0.0f) {
+      _accumCalories(0.0f),
+      _pausedSpeedKmh(0.0f),
+      _presetSpeedKmh(0.0f) {
     csafe_codec::initTelemetry(_telemetry);
     _telemetry.is_simulated = true;
     _telemetry.is_connected = true;
@@ -70,19 +72,33 @@ void TreadmillSimulator::update(uint32_t now_ms) {
     _telemetry.last_packet_time_ms = now_ms;
 }
 
-bool TreadmillSimulator::setTargetSpeed(float speed_kmh) {
+bool TreadmillSimulator::setTargetSpeed(float speed_kmh, bool allowAutoStart) {
     if (!ftms_packet::isSpeedTargetValid(speed_kmh)) return false;
 
     if (speed_kmh <= 0.01f) {
         _telemetry.speed_kmh = 0.0f;
         _telemetry.speed_mph = 0.0f;
+        _telemetry.cadence_spm = 0;
         _telemetry.state = CSAFE_STATE_IDLE;
-    } else {
-        _telemetry.speed_kmh = speed_kmh;
-        _telemetry.speed_mph = speed_kmh * csafe_codec::KMH_TO_MPH;
-        _telemetry.state = CSAFE_STATE_IN_USE;
+        _telemetry.state_str = csafe_state_to_string(CSAFE_STATE_IDLE);
+        _pausedSpeedKmh = 0.0f;
+        _presetSpeedKmh = 0.0f;
+        return true;
     }
-    _telemetry.state_str = csafe_state_to_string(_telemetry.state);
+
+    const bool isRunning = (_telemetry.state == CSAFE_STATE_IN_USE ||
+                            _telemetry.state == CSAFE_STATE_MANUAL);
+    if (!isRunning && !allowAutoStart) {
+        // Cumplimiento FTMS v1.0 / Kinni: Set Speed en reposo o tras Stop NO arranca el tapiz
+        // sin un comando Start/Resume explicito (solo guarda la velocidad pre-seleccionada).
+        _presetSpeedKmh = speed_kmh;
+        return true;
+    }
+
+    _telemetry.speed_kmh = speed_kmh;
+    _telemetry.speed_mph = speed_kmh * csafe_codec::KMH_TO_MPH;
+    _telemetry.state = CSAFE_STATE_IN_USE;
+    _telemetry.state_str = csafe_state_to_string(CSAFE_STATE_IN_USE);
     return true;
 }
 
@@ -98,20 +114,38 @@ bool TreadmillSimulator::setHeartRate(uint8_t bpm) {
 }
 
 bool TreadmillSimulator::startOrResume() {
+    if (_telemetry.state == CSAFE_STATE_IN_USE && _telemetry.speed_kmh >= ftms_packet::SPEED_MIN_KMH) {
+        // Ya en marcha: aceptar Start redundante sin alterar velocidad actual
+        return true;
+    }
+
+    float targetSpeed = 3.0f;
+    if (_telemetry.state == CSAFE_STATE_PAUSE && _pausedSpeedKmh >= ftms_packet::SPEED_MIN_KMH) {
+        targetSpeed = _pausedSpeedKmh;
+    } else if (_presetSpeedKmh >= ftms_packet::SPEED_MIN_KMH) {
+        targetSpeed = _presetSpeedKmh;
+    } else if (_telemetry.speed_kmh >= ftms_packet::SPEED_MIN_KMH) {
+        targetSpeed = _telemetry.speed_kmh;
+    }
+
     _telemetry.state = CSAFE_STATE_IN_USE;
     _telemetry.state_str = csafe_state_to_string(CSAFE_STATE_IN_USE);
-    if (_telemetry.speed_kmh < ftms_packet::SPEED_MIN_KMH) {
-        _telemetry.speed_kmh = 3.0f;
-        _telemetry.speed_mph = 3.0f * csafe_codec::KMH_TO_MPH;
-    }
+    _telemetry.speed_kmh = targetSpeed;
+    _telemetry.speed_mph = targetSpeed * csafe_codec::KMH_TO_MPH;
+    _pausedSpeedKmh = 0.0f;
+    _presetSpeedKmh = 0.0f;
     return true;
 }
 
 bool TreadmillSimulator::pause() {
+    if (_telemetry.speed_kmh >= ftms_packet::SPEED_MIN_KMH) {
+        _pausedSpeedKmh = _telemetry.speed_kmh;
+    }
     _telemetry.state = CSAFE_STATE_PAUSE;
     _telemetry.state_str = csafe_state_to_string(CSAFE_STATE_PAUSE);
     _telemetry.speed_kmh = 0.0f;
     _telemetry.speed_mph = 0.0f;
+    _telemetry.cadence_spm = 0;
     return true;
 }
 
@@ -120,6 +154,21 @@ bool TreadmillSimulator::stop() {
     _telemetry.state_str = csafe_state_to_string(CSAFE_STATE_IDLE);
     _telemetry.speed_kmh = 0.0f;
     _telemetry.speed_mph = 0.0f;
+    _telemetry.cadence_spm = 0;
+    _pausedSpeedKmh = 0.0f;
+    _presetSpeedKmh = 0.0f;
+    // Reiniciar acumuladores de sesion preservando inclinacion fisica
+    _accumDistanceM = 0.0f;
+    _accumTimeSec = 0.0f;
+    _accumCalories = 0.0f;
+    _telemetry.distance_meters = 0;
+    _telemetry.distance_km = 0.0f;
+    _telemetry.distance_miles = 0.0f;
+    _telemetry.total_time_seconds = 0;
+    _telemetry.time_hours = 0;
+    _telemetry.time_minutes = 0;
+    _telemetry.time_seconds = 0;
+    _telemetry.calories = 0;
     return true;
 }
 
@@ -134,5 +183,7 @@ bool TreadmillSimulator::reset() {
     _accumDistanceM = 0.0f;
     _accumTimeSec = 0.0f;
     _accumCalories = 0.0f;
+    _pausedSpeedKmh = 0.0f;
+    _presetSpeedKmh = 0.0f;
     return true;
 }
