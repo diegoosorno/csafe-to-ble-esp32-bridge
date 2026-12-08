@@ -10,7 +10,9 @@ Compatible con:
 
 ---
 
-## Arquitectura del Repositorio (PlatformIO v3.1)
+## Arquitectura del Repositorio (PlatformIO v3.2)
+
+Consulta el historial completo de versiones en [CHANGELOG.md](CHANGELOG.md).
 
 ```text
 ├── platformio.ini                   # Entornos esp32dev, esp32dev_ota (Wi-Fi OTA) y native (Unity C++)
@@ -78,7 +80,10 @@ GPIO17 (TX2)      ------> RXD (T1IN TTL)
    # Subir por USB y abrir Monitor Serie (115200 bps con decodificador de excepciones)
    pio run -e esp32dev -t upload -t monitor
 
-   # Subir futuras actualizaciones por Wi-Fi (OTA, sin desconectar el ESP32 de la caminadora)
+   # Subir futuras actualizaciones por Wi-Fi (HTTP OTA rápido recomendado, ~15 s)
+   curl.exe -F "firmware=@.pio/build/esp32dev/firmware.bin" http://lifefitness-bridge.local/api/ota
+
+   # O mediante ArduinoOTA (PlatformIO)
    pio run -e esp32dev_ota -t upload
 
    # Ver logs en vivo por Wi-Fi (Telnet) desde VS Code
@@ -112,9 +117,11 @@ GPIO17 (TX2)      ------> RXD (T1IN TTL)
 ## Diagnóstico y Simulador por Consola (USB / Web / Telnet)
 
 Desde cualquiera de las tres consolas puedes usar:
-- `info` — Estado de NimBLE, Wi-Fi, enlace CSAFE, unidades detectadas en la consola y RAM libre.
+- `info` — Estado de NimBLE (hasta 2 clientes simultáneos), modo FTMS, Wi-Fi, enlace CSAFE, unidades y RAM libre.
 - `debug hex on` / `debug hex off` — Muestra en vivo las tramas crudas TX/RX en hexadecimal.
+- `probe` / `raw <hex...>` — Sondea comandos CSAFE individuales o envía una trama hexadecimal personalizada.
+- `ftms control on` / `ftms control off` — Alterna entre modo **Telemetría Solo-Lectura** (por defecto para Life Fitness CLST) y **Control Point FTMS** (guardado en NVS).
 - `wifi status` / `wifi set "SSID" "PASS"` / `wifi on` / `wifi off` / `wifi clear` — Gestión de Wi-Fi Debug y OTA.
 - `sim on` / `sim off` — Activa el **simulador integrado** para probar **Zwift / Kinni / Kinomap** en escritorio sin estar conectado a la caminadora.
-- `speed 8.5` / `incline 3.5` / `sim hr 145` — Ajusta parámetros manualmente o en modo simulador.
-- `ping`, `poll`, `json`, `inuse`, `idle`, `stop`, `reset`, `help`.
+- `speed 8.5` / `incline 3.5` / `sim hr 145` — Ajusta parámetros manualmente (también disponibles como flechas táctiles en la Web UI).
+- `ping`, `poll`, `json`, `inuse`, `idle`, `ready`, `stop`, `reset`, `reboot`, `help`.

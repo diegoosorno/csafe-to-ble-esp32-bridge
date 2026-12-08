@@ -20,6 +20,8 @@ public:
     // Control de diagnostico en vivo
     void setDebugHex(bool enabled) { _debugHex = enabled; }
     bool isDebugHexEnabled() const { return _debugHex; }
+    void probeConsole();
+    bool sendCustomPayload(const uint8_t* payload, size_t len, uint32_t timeout_ms = 350);
 
     // Monitoreo de timeout de conexion (llamar periodicamente en loop)
     void checkConnectionTimeout(uint32_t timeout_ms = 5000);
@@ -29,6 +31,7 @@ public:
     bool reset();
     bool goIdle();
     bool goReady();
+    bool goHaveId();
     bool goInUse();
     bool goFinished();
     bool stopBelt();
@@ -65,6 +68,12 @@ private:
     bool _debugHex;
 
     TreadmillTelemetry_t _telemetry;
+
+    // Interpolacion suave de distancia metro-a-metro sincronizada con saltos de 10 m de CSAFE
+    float    _smoothDistanceMeters;
+    uint32_t _lastRawDistanceMeters;
+    uint32_t _lastDistanceUpdateMs;
+    void     updateSmoothDistance(uint32_t now_ms);
 
     static const size_t MAX_FRAME_SIZE = 128;
     static const size_t MAX_PAYLOAD_SIZE = 64;

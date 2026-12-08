@@ -29,11 +29,11 @@ inline void writeU32LE(uint8_t* buf, size_t& idx, uint32_t v) {
 
 } // namespace
 
-size_t buildFeaturePacket(uint8_t* outBuf, size_t maxLen) {
+size_t buildFeaturePacket(uint8_t* outBuf, size_t maxLen, bool controlEnabled) {
     if (outBuf == nullptr || maxLen < 8) return 0;
     size_t idx = 0;
     writeU32LE(outBuf, idx, MACHINE_FEATURES_MASK);
-    writeU32LE(outBuf, idx, TARGET_FEATURES_MASK);
+    writeU32LE(outBuf, idx, controlEnabled ? TARGET_FEATURES_MASK : TARGET_FEATURES_NONE);
     return idx;
 }
 
@@ -75,8 +75,10 @@ size_t buildTreadmillDataPacket(const TreadmillTelemetry_t& telem, uint8_t* outB
     writeU16LE(outBuf, idx, TREADMILL_DATA_FLAGS);
 
     // 2. Instantaneous Speed (2 bytes, uint16 LE, 0.01 km/h)
-    //    Estrictamente 0.00 km/h si la caminadora no esta activa (IN_USE o MANUAL)
-    bool is_active = (telem.state == CSAFE_STATE_IN_USE || telem.state == CSAFE_STATE_MANUAL);
+    //    Estrictamente 0.00 km/h en reposo (IDLE/READY/PAUSE/FINISH); permitido en IN_USE, MANUAL u OFFLINE local
+    bool is_active = (telem.state == CSAFE_STATE_IN_USE ||
+                      telem.state == CSAFE_STATE_MANUAL ||
+                      telem.state == CSAFE_STATE_OFFLINE);
     float effective_speed = (is_active && telem.speed_kmh > 0.0f) ? telem.speed_kmh : 0.0f;
     uint16_t speed_raw = (uint16_t)lroundf(effective_speed * 100.0f);
     writeU16LE(outBuf, idx, speed_raw);

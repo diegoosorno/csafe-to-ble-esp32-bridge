@@ -1,0 +1,68 @@
+# Changelog
+
+Todos los cambios relevantes del puente **CSAFE a BLE FTMS (ESP32)** se documentan en este archivo.
+
+Repositorio oficial: [diegoosorno/csafe-to-ble-esp32-bridge](https://github.com/diegoosorno/csafe-to-ble-esp32-bridge)
+
+---
+
+## [3.2.0] - 2026-12-08
+### Añadido
+- **Web UI enriquecida (`src/wifi_debug.cpp`):**
+  - Badge de versión de firmware en vivo en el encabezado (`v3.2.0-PIO-NIMBLE-WIFI`).
+  - Desplegable interactivo de **Changelog** embebido en `PROGMEM` con historial de versiones.
+  - Enlace directo al repositorio de **GitHub** y a `CHANGELOG.md`.
+  - Panel táctil de **Controles de Caminadora**: flechas `▲/▼` para ajustar velocidad (`±0.1` / `±0.5 km/h`), inclinación (`±0.5%` / `±1.0%`) y botones de sesión (`Start`, `Pause`, `STOP`).
+  - Badges en vivo de clientes BLE simultáneos (`0/2`, `1/2`, `2/2`) y modo FTMS activo (`Telemetría` / `Control`).
+- Documentación de historial por versión en `CHANGELOG.md` y actualización de `README.md` y `docs/tareas.md`.
+
+### Mejorado
+- Prevención de peticiones HTTP superpuestas en la Web UI (`telemBusy` / `logsBusy`) para mayor fluidez del servidor embebido.
+
+---
+
+## [3.1.3] - 2026-12-08
+### Añadido
+- **Modo FTMS Telemetría Solo-Lectura por defecto** (`Target Settings = 0x00000000`, sin exponer Control Point ni Target Ranges), acorde al bloqueo de seguridad UL de `SETSPEED`/`SETGRADE` verificado en la Life Fitness CLST-DMHXX-01.
+- Comando CLI persistente en NVS `ftms control on|off` y comando `reboot`.
+- **Multiconexión BLE simultánea (hasta 2 clientes)** aprovechando `CONFIG_BT_NIMBLE_MAX_CONNECTIONS=2` (ej. tablet con Zwift/Kinni + reloj con Watchletic).
+- **Interpolación suave de distancia metro a metro** en `CSAFEMaster`, sincronizada con los saltos de `0.01 km` (10 m) de la consola sin retroceder nunca (elimina el aviso `Distance: stuck` en Kinni).
+- Secuencia segura FitLinxx `GOIDLE (0x82) → GOHAVEID (0x83) → GOINUSE (0x85)` en `CSAFEMaster::goInUse()`.
+
+### Corregido
+- El Control Point FTMS (cuando está habilitado) ahora devuelve el resultado real (`Operation Failed`) si CSAFE hace timeout, en lugar de reportar `Success` falsamente.
+
+---
+
+## [3.1.2] - 2026-12-08
+### Corregido
+- **Escala de inclinación FitLinxx verificada en hardware real (`A8 03 14 00 4C` = `2.0%`):** corregidos `CSAFE_UNIT_GRADE_PCT_0_1 = 0x4C` (1 decimal) y `CSAFE_UNIT_GRADE_PCT_0_01 = 0x4B` (2 decimales) en `lib/protocol/csafe_protocol.h`.
+- Limpieza del batch de `pollAllMetrics()` omitiendo `0x80` (redundante) y `0xA7` (cadencia no soportada por la consola).
+- Añadida prueba unitaria de regresión con la trama hexadecimal real capturada de la Life Fitness CLST-DMHXX-01 (`test/test_protocol/test_main.cpp`).
+
+---
+
+## [3.1.1] - 2026-12-08
+### Añadido
+- Endpoint **HTTP OTA (`POST /api/ota`)** usando `Update.h` para actualizaciones Wi-Fi rápidas y resistentes sin cortes (~15 s).
+- Comandos CLI **`probe`** (sondeo individual de comandos CSAFE con botón en Web UI) y **`raw <hex...>`** (envío de tramas CSAFE crudas).
+- Pausa automática del *advertising* BLE durante actualizaciones OTA (`ArduinoOTA` y `/api/ota`) y `ArduinoOTA.setTimeout(5000)`.
+
+### Corregido
+- **Lectura de velocidad durante Quick Start:** habilitada la decodificación y transmisión FTMS de velocidad en estado `0x09 (OFFLINE)`, que es el estado reportado por la Life Fitness CLST durante sesiones iniciadas manualmente desde la consola.
+- **Coexistencia Wi-Fi + BLE:** *advertising* NimBLE espaciado a `100–150 ms` a `+3 dBm` para evitar saturación de la radio de 2.4 GHz.
+
+---
+
+## [3.1.0] - 2026-12-06
+### Añadido
+- Logger unificado thread-safe con buffer circular en RAM (`DebugLog`).
+- Servidor de debug remoto por Wi-Fi (`WiFiDebugServer`): Consola Web, Telnet puerto 23, mDNS (`lifefitness-bridge.local`), ArduinoOTA y almacenamiento de credenciales en NVS (`Preferences`).
+- Partición `min_spiffs.csv` (1.9 MB OTA) y entorno `esp32dev_ota` en `platformio.ini`.
+
+---
+
+## [3.0.0] - 2026-12-06
+### Cambiado
+- Consolidación completa en **PlatformIO + NimBLE-Arduino 2.x**.
+- Extracción de codec portable C++ (`lib/protocol/`), cola FreeRTOS para desacoplar Core 0 (BLE) de Core 1 (UART2), decodificación FitLinxx de unidades, simulador físico integrado y suite de pruebas Unity C++.

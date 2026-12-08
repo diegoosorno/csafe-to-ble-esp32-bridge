@@ -114,10 +114,10 @@ typedef enum {
     CSAFE_UNIT_KMH_0_1          = 0x31,  ///< 0.1 km/h
     CSAFE_UNIT_KMH_0_01         = 0x32,  ///< 0.01 km/h
 
-    // Inclinacion / Grado
-    CSAFE_UNIT_GRADE_PCT        = 0x4A,  ///< 1 % grade
-    CSAFE_UNIT_GRADE_PCT_0_1    = 0x4B,  ///< 0.1 % grade
-    CSAFE_UNIT_GRADE_PCT_0_01   = 0x4C,  ///< 0.01 % grade
+    // Inclinacion / Grado (FitLinxx CSAFE: 0x4A=1%, 0x4B=0.01%, 0x4C=0.1%)
+    CSAFE_UNIT_GRADE_PCT        = 0x4A,  ///< 1 % grade (0 decimales)
+    CSAFE_UNIT_GRADE_PCT_0_01   = 0x4B,  ///< 0.01 % grade (2 decimales)
+    CSAFE_UNIT_GRADE_PCT_0_1    = 0x4C,  ///< 0.1 % grade (1 decimal - Life Fitness CLST)
 
     // Fallback simplificado (compatibilidad con simuladores legacy)
     CSAFE_UNIT_LEGACY_MPH_0_01  = 0x00

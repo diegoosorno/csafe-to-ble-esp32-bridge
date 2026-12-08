@@ -24,7 +24,8 @@ public:
     BLE_FTMS_Server();
     ~BLE_FTMS_Server();
 
-    void begin(QueueHandle_t cmdQueue, const char* deviceName = "LifeFitness-CLST");
+    void begin(QueueHandle_t cmdQueue, const char* deviceName = "LifeFitness-CLST",
+               bool controlEnabled = false);
 
     void notifyTreadmillData(const TreadmillTelemetry_t& telem);
     void notifyStatus(uint8_t statusCode, const uint8_t* params = nullptr, size_t paramLen = 0);
@@ -35,9 +36,12 @@ public:
      */
     void completeControlCommand(const BridgeCommand& cmd, bool success);
 
-    bool isClientConnected() const { return _clientConnected; }
+    bool isClientConnected() const { return _connectedCount > 0; }
+    uint8_t getConnectedCount() const { return _connectedCount; }
+    bool isControlEnabled() const { return _controlEnabled; }
     bool isControlGranted() const { return _controlGranted; }
     void setStrictControlCheck(bool strict) { _strictControlCheck = strict; }
+    void setAdvertisingPaused(bool paused);
 
 private:
     NimBLEServer*         _pServer;
@@ -52,9 +56,11 @@ private:
     NimBLECharacteristic* _pStatusChar;
 
     QueueHandle_t         _cmdQueue;
-    volatile bool         _clientConnected;
+    volatile uint8_t      _connectedCount;
     volatile bool         _controlGranted;
+    bool                  _controlEnabled;
     bool                  _strictControlCheck;
+    bool                  _advertisingPaused;
     String                _deviceName;
 
     // Callbacks NimBLE-Arduino 2.x

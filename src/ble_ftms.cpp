@@ -13,24 +13,29 @@ BLE_FTMS_Server::BLE_FTMS_Server()
       _pControlPointChar(nullptr),
       _pStatusChar(nullptr),
       _cmdQueue(nullptr),
-      _clientConnected(false),
+      _connectedCount(0),
       _controlGranted(false),
+      _controlEnabled(false),
       _strictControlCheck(false),
+      _advertisingPaused(false),
       _deviceName("LifeFitness-CLST") {
 }
 
 BLE_FTMS_Server::~BLE_FTMS_Server() {
 }
 
-void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName) {
+void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName, bool controlEnabled) {
     _cmdQueue = cmdQueue;
+    _controlEnabled = controlEnabled;
     if (deviceName != nullptr && strlen(deviceName) > 0) {
         _deviceName = deviceName;
     }
 
-    DebugLog::printf("[BLE-FTMS] Inicializando NimBLE con nombre: '%s'...", _deviceName.c_str());
+    DebugLog::printf("[BLE-FTMS] Inicializando NimBLE '%s' (Modo: %s)...",
+                     _deviceName.c_str(),
+                     _controlEnabled ? "CONTROL+TELEMETRIA" : "TELEMETRIA SOLO-LECTURA");
     NimBLEDevice::init(_deviceName.c_str());
-    NimBLEDevice::setPower(9); // +9 dBm (NimBLE-Arduino 2.x usa dBm directamente)
+    NimBLEDevice::setPower(3); // +3 dBm: excelente alcance y mejor coexistencia Wi-Fi + BLE
 
     // 1. Crear servidor NimBLE
     _pServer = NimBLEDevice::createServer();
@@ -48,45 +53,45 @@ void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName) {
         NIMBLE_PROPERTY::READ
     );
     uint8_t featureData[8];
-    size_t featureLen = ftms_packet::buildFeaturePacket(featureData, sizeof(featureData));
+    size_t featureLen = ftms_packet::buildFeaturePacket(featureData, sizeof(featureData), _controlEnabled);
     _pFeatureChar->setValue(featureData, featureLen);
 
-    // 2.2 Supported Speed Range (0x2AD4) - READ
-    _pSpeedRangeChar = _pFtmsService->createCharacteristic(
-        NimBLEUUID((uint16_t)FTMS_UUID16_SPEED_RANGE),
-        NIMBLE_PROPERTY::READ
-    );
-    uint8_t speedRangeData[6];
-    size_t speedRangeLen = ftms_packet::buildSpeedRangePacket(speedRangeData, sizeof(speedRangeData));
-    _pSpeedRangeChar->setValue(speedRangeData, speedRangeLen);
-
-    // 2.3 Supported Inclination Range (0x2AD5) - READ
-    _pInclineRangeChar = _pFtmsService->createCharacteristic(
-        NimBLEUUID((uint16_t)FTMS_UUID16_INCLINE_RANGE),
-        NIMBLE_PROPERTY::READ
-    );
-    uint8_t inclineRangeData[6];
-    size_t inclineRangeLen = ftms_packet::buildInclineRangePacket(inclineRangeData, sizeof(inclineRangeData));
-    _pInclineRangeChar->setValue(inclineRangeData, inclineRangeLen);
-
-    // 2.4 Treadmill Data (0x2ACD) - NOTIFY (NimBLE crea CCCD 0x2902 automaticamente)
+    // 2.2 Treadmill Data (0x2ACD) - NOTIFY (NimBLE crea CCCD 0x2902 automaticamente)
     _pTreadmillDataChar = _pFtmsService->createCharacteristic(
         NimBLEUUID((uint16_t)FTMS_UUID16_TREADMILL_DATA),
         NIMBLE_PROPERTY::NOTIFY
     );
 
-    // 2.5 Fitness Machine Control Point (0x2AD9) - WRITE | INDICATE
-    _pControlPointChar = _pFtmsService->createCharacteristic(
-        NimBLEUUID((uint16_t)FTMS_UUID16_CONTROL_POINT),
-        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::INDICATE
-    );
-    _pControlPointChar->setCallbacks(this);
-
-    // 2.6 Fitness Machine Status (0x2ADA) - NOTIFY
+    // 2.3 Fitness Machine Status (0x2ADA) - NOTIFY
     _pStatusChar = _pFtmsService->createCharacteristic(
         NimBLEUUID((uint16_t)FTMS_UUID16_STATUS),
         NIMBLE_PROPERTY::NOTIFY
     );
+
+    // 2.4 Caracteristicas de Control Remoto (solo si controlEnabled=true)
+    if (_controlEnabled) {
+        _pSpeedRangeChar = _pFtmsService->createCharacteristic(
+            NimBLEUUID((uint16_t)FTMS_UUID16_SPEED_RANGE),
+            NIMBLE_PROPERTY::READ
+        );
+        uint8_t speedRangeData[6];
+        size_t speedRangeLen = ftms_packet::buildSpeedRangePacket(speedRangeData, sizeof(speedRangeData));
+        _pSpeedRangeChar->setValue(speedRangeData, speedRangeLen);
+
+        _pInclineRangeChar = _pFtmsService->createCharacteristic(
+            NimBLEUUID((uint16_t)FTMS_UUID16_INCLINE_RANGE),
+            NIMBLE_PROPERTY::READ
+        );
+        uint8_t inclineRangeData[6];
+        size_t inclineRangeLen = ftms_packet::buildInclineRangePacket(inclineRangeData, sizeof(inclineRangeData));
+        _pInclineRangeChar->setValue(inclineRangeData, inclineRangeLen);
+
+        _pControlPointChar = _pFtmsService->createCharacteristic(
+            NimBLEUUID((uint16_t)FTMS_UUID16_CONTROL_POINT),
+            NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::INDICATE
+        );
+        _pControlPointChar->setCallbacks(this);
+    }
 
     // =========================================================================
     // 3. Servicio Device Information (0x180A)
@@ -135,27 +140,55 @@ void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName) {
     pAdvertising->setAdvertisementData(advData);
     pAdvertising->setScanResponseData(scanRespData);
     pAdvertising->enableScanResponse(true);
+    // Intervalo 100-150 ms (unidades de 0.625 ms) para evitar saturar la radio 2.4 GHz del Wi-Fi
+    pAdvertising->setMinInterval(160);
+    pAdvertising->setMaxInterval(240);
     pAdvertising->start();
 
     DebugLog::println("[BLE-FTMS] NimBLE FTMS activo (UUID 0x1826 + Service Data Treadmill 0x0001).");
 }
 
 void BLE_FTMS_Server::onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) {
-    _clientConnected = true;
+    _connectedCount = (uint8_t)pServer->getConnectedCount();
     _controlGranted = false;
-    DebugLog::printf("[BLE-FTMS] >>> Cliente BLE conectado: %s",
+    DebugLog::printf("[BLE-FTMS] >>> Cliente BLE conectado (%u/%u): %s",
+                     (unsigned int)_connectedCount,
+                     (unsigned int)CONFIG_BT_NIMBLE_MAX_CONNECTIONS,
                      connInfo.getAddress().toString().c_str());
+
+    // Mantener advertising activo para permitir hasta 2 clientes simultaneos (ej. tablet + reloj)
+    if (!_advertisingPaused && _connectedCount < CONFIG_BT_NIMBLE_MAX_CONNECTIONS) {
+        NimBLEDevice::startAdvertising();
+    }
 }
 
 void BLE_FTMS_Server::onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) {
-    _clientConnected = false;
-    _controlGranted = false;
-    DebugLog::printf("[BLE-FTMS] <<< Cliente desconectado (reason=%d). Publicidad activa.", reason);
-    NimBLEDevice::startAdvertising();
+    _connectedCount = (uint8_t)pServer->getConnectedCount();
+    if (_connectedCount == 0) {
+        _controlGranted = false;
+    }
+    DebugLog::printf("[BLE-FTMS] <<< Cliente desconectado (activos=%u, reason=%d).",
+                     (unsigned int)_connectedCount, reason);
+    if (!_advertisingPaused) {
+        NimBLEDevice::startAdvertising();
+    }
+}
+
+void BLE_FTMS_Server::setAdvertisingPaused(bool paused) {
+    _advertisingPaused = paused;
+    NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
+    if (pAdv == nullptr) return;
+    if (paused) {
+        pAdv->stop();
+        DebugLog::println("[BLE-FTMS] Advertising BLE pausado para priorizar OTA.");
+    } else if (_connectedCount < CONFIG_BT_NIMBLE_MAX_CONNECTIONS) {
+        pAdv->start();
+        DebugLog::println("[BLE-FTMS] Advertising BLE reanudado.");
+    }
 }
 
 void BLE_FTMS_Server::notifyTreadmillData(const TreadmillTelemetry_t& telem) {
-    if (!_clientConnected || _pTreadmillDataChar == nullptr) return;
+    if (_connectedCount == 0 || _pTreadmillDataChar == nullptr) return;
 
     uint8_t packet[ftms_packet::TREADMILL_DATA_LEN];
     size_t len = ftms_packet::buildTreadmillDataPacket(telem, packet, sizeof(packet));
@@ -166,7 +199,7 @@ void BLE_FTMS_Server::notifyTreadmillData(const TreadmillTelemetry_t& telem) {
 }
 
 void BLE_FTMS_Server::notifyStatus(uint8_t statusCode, const uint8_t* params, size_t paramLen) {
-    if (!_clientConnected || _pStatusChar == nullptr) return;
+    if (_connectedCount == 0 || _pStatusChar == nullptr) return;
 
     uint8_t buf[8];
     buf[0] = statusCode;
@@ -193,7 +226,7 @@ void BLE_FTMS_Server::onWrite(NimBLECharacteristic* pCharacteristic, NimBLEConnI
 }
 
 void BLE_FTMS_Server::sendControlPointResponse(uint8_t requestOpCode, uint8_t resultCode) {
-    if (_pControlPointChar == nullptr || !_clientConnected) return;
+    if (_pControlPointChar == nullptr || _connectedCount == 0) return;
 
     uint8_t response[3] = {
         FTMS_CP_OP_RESPONSE_CODE,

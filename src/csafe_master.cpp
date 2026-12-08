@@ -2,7 +2,14 @@
 #include "debug_log.h"
 
 CSAFEMaster::CSAFEMaster()
-    : _serial(nullptr), _rxPin(16), _txPin(17), _baud(9600), _debugHex(false) {
+    : _serial(nullptr),
+      _rxPin(16),
+      _txPin(17),
+      _baud(9600),
+      _debugHex(false),
+      _smoothDistanceMeters(0.0f),
+      _lastRawDistanceMeters(0),
+      _lastDistanceUpdateMs(0) {
     csafe_codec::initTelemetry(_telemetry);
 }
 
@@ -143,7 +150,22 @@ bool CSAFEMaster::goReady() {
     return sendRawPayload(&cmd, 1, 300);
 }
 
+bool CSAFEMaster::goHaveId() {
+    uint8_t cmd = CSAFE_GOHAVEID_CMD;
+    return sendRawPayload(&cmd, 1, 300);
+}
+
 bool CSAFEMaster::goInUse() {
+    // Secuencia segura FitLinxx verificada en Life Fitness CLST:
+    // READY -> GOIDLE -> GOHAVEID (0x83) -> GOINUSE (0x85)
+    if (_telemetry.state == CSAFE_STATE_READY) {
+        goIdle();
+        vTaskDelay(pdMS_TO_TICKS(60));
+    }
+    if (_telemetry.state == CSAFE_STATE_IDLE) {
+        goHaveId();
+        vTaskDelay(pdMS_TO_TICKS(80));
+    }
     uint8_t cmd = CSAFE_GOINUSE_CMD;
     return sendRawPayload(&cmd, 1, 300);
 }
@@ -210,19 +232,79 @@ bool CSAFEMaster::queryPower() {
 }
 
 bool CSAFEMaster::pollAllMetrics() {
+    // Comandos verificados en vivo en Life Fitness CLST-DMHXX-01 (v1.90).
+    // Se omiten 0x80 (el byte de estado ya viene en toda respuesta) y 0xA7 (cadencia no soportada).
     uint8_t cmd_batch[] = {
-        CSAFE_GETSTATUS_CMD,
         CSAFE_GETSPEED_CMD,
         CSAFE_GETGRADE_CMD,
         CSAFE_GETTTIME_CMD,
         CSAFE_GETHORIZONTAL_CMD,
         CSAFE_GETCALORIES_CMD,
         CSAFE_GETHRCUR_CMD,
-        CSAFE_GETCADENCE_CMD,
         CSAFE_GETPOWER_CMD
     };
 
-    return sendRawPayload(cmd_batch, sizeof(cmd_batch), 350);
+    bool ok = sendRawPayload(cmd_batch, sizeof(cmd_batch), 350);
+    if (ok) {
+        updateSmoothDistance(millis());
+    }
+    return ok;
+}
+
+void CSAFEMaster::updateSmoothDistance(uint32_t now_ms) {
+    uint32_t raw_m = _telemetry.distance_meters;
+    bool in_rest = (_telemetry.state == CSAFE_STATE_IDLE ||
+                    _telemetry.state == CSAFE_STATE_READY ||
+                    _telemetry.state == CSAFE_STATE_HAVE_ID ||
+                    _telemetry.state == CSAFE_STATE_ERROR);
+
+    if (in_rest || (raw_m == 0 && _telemetry.total_time_seconds == 0 && _telemetry.speed_kmh < 0.05f)) {
+        _smoothDistanceMeters = 0.0f;
+        _lastRawDistanceMeters = 0;
+        _lastDistanceUpdateMs = now_ms;
+        return;
+    }
+
+    // Detectar reinicio de sesion o nuevo salto del contador CSAFE
+    if (raw_m < _lastRawDistanceMeters) {
+        _smoothDistanceMeters = (float)raw_m;
+        _lastRawDistanceMeters = raw_m;
+    } else if (raw_m > _lastRawDistanceMeters) {
+        _lastRawDistanceMeters = raw_m;
+        if (_smoothDistanceMeters < (float)raw_m) {
+            _smoothDistanceMeters = (float)raw_m;
+        }
+    }
+
+    // Integrar sub-metros segun velocidad instantanea (solo si el reloj de sesion esta corriendo o hay distancia)
+    if (_lastDistanceUpdateMs != 0 && _telemetry.speed_kmh >= 0.05f &&
+        (_telemetry.total_time_seconds > 0 || raw_m > 0)) {
+        float dt = (float)(now_ms - _lastDistanceUpdateMs) / 1000.0f;
+        if (dt > 0.0f && dt <= 3.0f) {
+            _smoothDistanceMeters += (_telemetry.speed_kmh / 3.6f) * dt;
+        }
+    }
+
+    // Techo de interpolacion segun la resolucion real reportada por la consola
+    float max_ahead = 9.8f; // 0x23 = 0.01 km (10 m) en Life Fitness CLST
+    if (_telemetry.last_distance_unit == CSAFE_UNIT_METER ||
+        _telemetry.last_distance_unit == CSAFE_UNIT_METER_0_1) {
+        max_ahead = 0.9f;
+    } else if (_telemetry.last_distance_unit == CSAFE_UNIT_KM_0_1) {
+        max_ahead = 99.5f;
+    } else if (_telemetry.last_distance_unit == CSAFE_UNIT_MILE_0_01) {
+        max_ahead = 15.8f;
+    }
+
+    float ceiling = (float)_lastRawDistanceMeters + max_ahead;
+    if (_smoothDistanceMeters > ceiling) {
+        _smoothDistanceMeters = ceiling;
+    }
+
+    _telemetry.distance_meters = (uint32_t)lroundf(_smoothDistanceMeters);
+    _telemetry.distance_km     = _smoothDistanceMeters / 1000.0f;
+    _telemetry.distance_miles  = _telemetry.distance_km * csafe_codec::KMH_TO_MPH;
+    _lastDistanceUpdateMs      = now_ms;
 }
 
 bool CSAFEMaster::setTargetSpeed(float speed_kmh) {
@@ -239,6 +321,56 @@ bool CSAFEMaster::setTargetIncline(float incline_percent) {
         incline_percent, _telemetry.last_grade_unit, payload, sizeof(payload));
     if (len == 0) return false;
     return sendRawPayload(payload, len, 350);
+}
+
+bool CSAFEMaster::sendCustomPayload(const uint8_t* payload, size_t len, uint32_t timeout_ms) {
+    bool prevHex = _debugHex;
+    _debugHex = true;
+    bool ok = sendRawPayload(payload, len, timeout_ms);
+    _debugHex = prevHex;
+    return ok;
+}
+
+void CSAFEMaster::probeConsole() {
+    struct ProbeCmd {
+        uint8_t cmd;
+        const char* name;
+    };
+
+    static const ProbeCmd PROBE_LIST[] = {
+        { CSAFE_GETSTATUS_CMD,     "GETSTATUS"     },
+        { CSAFE_GETVERSION_CMD,    "GETVERSION"    },
+        { CSAFE_GETUNITS_CMD,      "GETUNITS"      },
+        { CSAFE_GETSERIAL_CMD,     "GETSERIAL"     },
+        { CSAFE_GETODOMETER_CMD,   "GETODOMETER"   },
+        { CSAFE_GETERRORCODE_CMD,  "GETERRORCODE"  },
+        { CSAFE_GETPROGRAM_CMD,    "GETPROGRAM"    },
+        { CSAFE_GETSPEED_CMD,      "GETSPEED"      },
+        { CSAFE_GETPACE_CMD,       "GETPACE"       },
+        { CSAFE_GETGRADE_CMD,      "GETGRADE"      },
+        { CSAFE_GETTTIME_CMD,      "GETTTIME"      },
+        { CSAFE_GETHORIZONTAL_CMD, "GETHORIZONTAL" },
+        { CSAFE_GETVERTICAL_CMD,   "GETVERTICAL"   },
+        { CSAFE_GETCALORIES_CMD,   "GETCALORIES"   },
+        { CSAFE_GETHRCUR_CMD,      "GETHRCUR"      },
+        { CSAFE_GETMETS_CMD,       "GETMETS"       },
+        { CSAFE_GETPOWER_CMD,      "GETPOWER"      }
+    };
+
+    bool prevHex = _debugHex;
+    _debugHex = true;
+    DebugLog::println("================ CSAFE PROBE CONSOLA ================");
+    for (size_t i = 0; i < sizeof(PROBE_LIST) / sizeof(PROBE_LIST[0]); ++i) {
+        uint8_t c = PROBE_LIST[i].cmd;
+        DebugLog::printf("[PROBE] %s (0x%02X):", PROBE_LIST[i].name, c);
+        bool ok = sendRawPayload(&c, 1, 250);
+        if (!ok) {
+            DebugLog::printf("[PROBE]   -> TIMEOUT / SIN RESPUESTA");
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    DebugLog::println("================ FIN CSAFE PROBE ====================");
+    _debugHex = prevHex;
 }
 
 void CSAFEMaster::printTelemetry(const TreadmillTelemetry_t& telem, Stream& out) {

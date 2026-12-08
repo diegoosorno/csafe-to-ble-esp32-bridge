@@ -70,6 +70,7 @@ constexpr size_t   TREADMILL_DATA_LEN       = 19;
 constexpr uint32_t MACHINE_FEATURES_MASK    = 0x0000160C;
 // Bit 0: Speed Target Setting, Bit 1: Inclination Target Setting
 constexpr uint32_t TARGET_FEATURES_MASK     = 0x00000003;
+constexpr uint32_t TARGET_FEATURES_NONE     = 0x00000000;
 
 // Rangos soportados (0x2AD4 y 0x2AD5)
 constexpr uint16_t SPEED_MIN_RAW            = 80;    // 0.80 km/h (0.01 km/h)
@@ -85,7 +86,7 @@ constexpr float    SPEED_MAX_KMH            = 20.00f;
 constexpr float    INCLINE_MIN_PCT          = 0.0f;
 constexpr float    INCLINE_MAX_PCT          = 15.0f;
 
-size_t buildFeaturePacket(uint8_t* outBuf, size_t maxLen);
+size_t buildFeaturePacket(uint8_t* outBuf, size_t maxLen, bool controlEnabled = true);
 size_t buildSpeedRangePacket(uint8_t* outBuf, size_t maxLen);
 size_t buildInclineRangePacket(uint8_t* outBuf, size_t maxLen);
 size_t buildAdvertisingServiceData(uint8_t* outBuf, size_t maxLen);

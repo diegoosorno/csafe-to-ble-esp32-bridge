@@ -2,7 +2,7 @@
 
 **Proyecto:** Pasarela de Comunicación CSAFE a BLE FTMS para Caminadora CLST-DMHXX-01  
 **Dispositivo:** ESP32 WROOM-32 + Transceptor MAX3232  
-**Última Actualización:** 2026-12-06 (Versión 3.1.0 - PlatformIO + NimBLE 2.x + Wi-Fi Debug/OTA)  
+**Última Actualización:** 2026-12-08 (Versión 3.2.0 - Validación Real Life Fitness CLST, HTTP OTA, Multiconexión BLE y Web UI con Controles/Changelog)  
 
 ---
 
@@ -20,6 +20,7 @@
 | **Fase 8** | Verificación de Software y Pruebas Unitarias FTMS / CSAFE | ✅ **Completado** |
 | **Fase 9** | Consolidación PlatformIO, NimBLE 2.x, FreeRTOS Queue, FitLinxx Units y Simulador | ✅ **Completado** |
 | **Fase 10** | Debug Remoto por Wi-Fi (Consola Web, Telnet, mDNS, OTA y NVS) | ✅ **Completado** |
+| **Fase 11** | Validación Real Life Fitness CLST, HTTP OTA, Distancia Fluida, Multiconexión BLE y Web UI v3.2 | ✅ **Completado** |
 
 ---
 
@@ -73,3 +74,10 @@
 - [x] **T10.1:** Crear logger unificado thread-safe con buffer circular en RAM (`include/debug_log.h`, `src/debug_log.cpp`).
 - [x] **T10.2:** Implementar `WiFiDebugServer` (`include/wifi_debug.h`, `src/wifi_debug.cpp`) con Consola Web (`http://lifefitness-bridge.local`), Telnet (puerto 23), ArduinoOTA, mDNS y almacenamiento de credenciales en NVS (`Preferences`).
 - [x] **T10.3:** Configurar tabla de particiones `min_spiffs.csv` (1.9 MB OTA) y entorno `esp32dev_ota` en `platformio.ini`, unificando el CLI entre USB, Web y Telnet.
+
+### Fase 11: Validación en Hardware Real y Web UI v3.2.0 (v3.1.1 – v3.2.0)
+- [x] **T11.1:** Optimizar coexistencia Wi-Fi + NimBLE (`100–150 ms` a `+3 dBm`, pausa BLE en OTA) y añadir endpoint **HTTP OTA (`POST /api/ota`)**.
+- [x] **T11.2:** Incorporar comandos `probe` y `raw <hex...>` y mapear capacidades reales de la consola Life Fitness CLST-DMHXX-01 (`GETVERSION 0x09/0x02/0x29 v1.90`, odómetro `0x9B`, unidades `S:0x31 G:0x4C D:0x23`).
+- [x] **T11.3:** Habilitar velocidad en estado local `0x09 (OFFLINE)`, corregir unidad de inclinación (`0x4C = 0.1%`, `0x4B = 0.01%`) e implementar interpolación suave de distancia metro a metro sincronizada con CSAFE.
+- [x] **T11.4:** Implementar modo **FTMS Telemetría Solo-Lectura** por defecto (`ftms control on|off` en NVS), multiconexión BLE para hasta 2 clientes simultáneos y secuencia segura FitLinxx `GOIDLE → GOHAVEID → GOINUSE`.
+- [x] **T11.5:** Actualizar Web UI (`v3.2.0`) con badge de versión, desplegable de Changelog, enlace a GitHub y panel táctil de controles (velocidad, inclinación, Start/Pause/Stop), y crear `CHANGELOG.md`.

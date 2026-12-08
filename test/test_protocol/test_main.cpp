@@ -66,7 +66,7 @@ void test_csafe_parse_fitlinxx_metric_units_and_high_grade(void) {
 
     // Status: IN_USE (0x05)
     // GETSPEED: 105 (0x0069) con unidad 0x31 (0.1 km/h) => 10.5 km/h
-    // GETGRADE: 105 (0x0069) con unidad 0x4B (0.1 % grade) => 10.5 % (NO 1.05%!)
+    // GETGRADE: 105 (0x0069) con unidad 0x4C (0.1 % grade) => 10.5 % (NO 1.05%!)
     // GETHORIZONTAL: 2450 (0x0992) con unidad 0x24 (metros) => 2450 m / 2.45 km
     // GETTTIME: 00:21:42 => 1302 s
     // GETCALORIES: 185 (0x00B9)
@@ -146,12 +146,48 @@ void test_csafe_build_set_speed_and_incline_adaptive(void) {
     TEST_ASSERT_EQUAL_UINT16(60, (uint16_t)cmd[2] | ((uint16_t)cmd[3] << 8));
     TEST_ASSERT_EQUAL_HEX8(CSAFE_UNIT_MPH_0_1, cmd[4]);
 
-    // Inclinacion por defecto (0x4B = 0.1 % grade): 3.5% -> raw 35
+    // Inclinacion por defecto (0x4C = 0.1 % grade): 3.5% -> raw 35
     len = csafe_codec::buildSetInclinePayload(3.5f, 0, cmd, sizeof(cmd));
     TEST_ASSERT_EQUAL_UINT32(5, len);
     TEST_ASSERT_EQUAL_HEX8(CSAFE_SETGRADE_CMD, cmd[0]);
     TEST_ASSERT_EQUAL_INT16(35, (int16_t)((uint16_t)cmd[2] | ((uint16_t)cmd[3] << 8)));
     TEST_ASSERT_EQUAL_HEX8(CSAFE_UNIT_GRADE_PCT_0_1, cmd[4]);
+}
+
+void test_csafe_real_lifefitness_clst_quickstart_frame(void) {
+    // Trama real capturada en vivo de Life Fitness CLST-DMHXX-01 (Quick Start 3.0 km/h, 2.0%)
+    uint8_t frame[] = {
+        0xF1, 0x09,
+        0xA5, 0x03, 0x1E, 0x00, 0x31,
+        0xA8, 0x03, 0x14, 0x00, 0x4C,
+        0xA0, 0x03, 0x00, 0x01, 0x12,
+        0xA1, 0x03, 0x06, 0x00, 0x23,
+        0xA3, 0x02, 0x05, 0x00,
+        0xB4, 0x03, 0x25, 0x00, 0x58,
+        0x2A, 0xF2
+    };
+
+    uint8_t payload[64];
+    size_t payload_len = 0;
+    TEST_ASSERT_TRUE(csafe_codec::decodeFrame(frame, sizeof(frame), payload, sizeof(payload), &payload_len));
+
+    TreadmillTelemetry_t t;
+    csafe_codec::initTelemetry(t);
+    TEST_ASSERT_TRUE(csafe_codec::parsePayload(payload, payload_len, t));
+
+    TEST_ASSERT_EQUAL(CSAFE_STATE_OFFLINE, t.state);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 3.00f, t.speed_kmh);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 2.0f, t.incline_percent);
+    TEST_ASSERT_EQUAL_UINT32(60, t.distance_meters);
+    TEST_ASSERT_EQUAL_UINT32(78, t.total_time_seconds);
+    TEST_ASSERT_EQUAL_UINT16(5, t.calories);
+    TEST_ASSERT_EQUAL_UINT16(37, t.power_watts);
+
+    // Tambien verificar que el paquete BLE FTMS no ponga a cero la velocidad en OFFLINE local
+    uint8_t ftms[24];
+    TEST_ASSERT_EQUAL_UINT32(19, ftms_packet::buildTreadmillDataPacket(t, ftms, sizeof(ftms)));
+    TEST_ASSERT_EQUAL_UINT16(300, (uint16_t)ftms[2] | ((uint16_t)ftms[3] << 8));
+    TEST_ASSERT_EQUAL_INT16(20, (int16_t)((uint16_t)ftms[7] | ((uint16_t)ftms[8] << 8)));
 }
 
 void test_ftms_treadmill_data_packet_19_bytes(void) {
@@ -200,6 +236,12 @@ void test_ftms_features_ranges_and_advertising(void) {
     TEST_ASSERT_EQUAL_HEX32(0x0000160C, machineFeat);
     TEST_ASSERT_EQUAL_HEX32(0x00000003, targetFeat);
 
+    // Modo Telemetria Solo-Lectura (controlEnabled=false) => targetFeat debe ser 0
+    TEST_ASSERT_EQUAL_UINT32(8, ftms_packet::buildFeaturePacket(feat, sizeof(feat), false));
+    uint32_t targetFeatReadOnly = (uint32_t)feat[4] | ((uint32_t)feat[5] << 8) |
+                                  ((uint32_t)feat[6] << 16) | ((uint32_t)feat[7] << 24);
+    TEST_ASSERT_EQUAL_HEX32(0x00000000, targetFeatReadOnly);
+
     uint8_t svcData[3];
     TEST_ASSERT_EQUAL_UINT32(3, ftms_packet::buildAdvertisingServiceData(svcData, sizeof(svcData)));
     TEST_ASSERT_EQUAL_HEX8(0x01, svcData[0]); // Fitness Machine Available
@@ -230,6 +272,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_csafe_parse_fitlinxx_imperial_units);
     RUN_TEST(test_csafe_rest_state_forces_zero_speed);
     RUN_TEST(test_csafe_build_set_speed_and_incline_adaptive);
+    RUN_TEST(test_csafe_real_lifefitness_clst_quickstart_frame);
     RUN_TEST(test_ftms_treadmill_data_packet_19_bytes);
     RUN_TEST(test_ftms_features_ranges_and_advertising);
     return UNITY_END();

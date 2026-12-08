@@ -264,7 +264,11 @@ bool parsePayload(const uint8_t* payload, size_t length, TreadmillTelemetry_t& t
     telem.frame_toggle = (status_byte & CSAFE_STATUS_TOGGLE_MASK) != 0;
     telem.state_str = csafe_state_to_string(telem.state);
 
-    bool is_active = (telem.state == CSAFE_STATE_IN_USE || telem.state == CSAFE_STATE_MANUAL);
+    // Permitimos velocidad real en IN_USE, MANUAL y tambien OFFLINE (algunas consolas Life Fitness
+    // reportan estado 0x09 durante sesiones locales Quick Start), manteniendo 0.0 en IDLE/READY/PAUSE/FINISH
+    bool is_active = (telem.state == CSAFE_STATE_IN_USE ||
+                      telem.state == CSAFE_STATE_MANUAL ||
+                      telem.state == CSAFE_STATE_OFFLINE);
     if (!is_active) {
         telem.speed_kmh = 0.0f;
         telem.speed_mph = 0.0f;

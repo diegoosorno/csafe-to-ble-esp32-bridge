@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include "csafe_master.h"
@@ -39,6 +40,8 @@ unsigned long lastLogTime          = 0;
 unsigned long lastHandshakeAttempt = 0;
 
 // Prototipos
+bool loadFtmsControlEnabled();
+void saveFtmsControlEnabled(bool enabled);
 void processBleCommandQueue();
 bool executeBridgeCommand(const BridgeCommand& cmd);
 void processUsbSerialCLI();
@@ -75,10 +78,14 @@ void setup() {
     // 2. Inicializa driver CSAFE sobre UART2
     csafe.begin(&Serial2, ESP32_RX2_PIN, ESP32_TX2_PIN, CSAFE_BAUDRATE);
 
-    // 3. Inicializa servidor NimBLE FTMS
-    ftmsServer.begin(bleCmdQueue, BLE_DEVICE_NAME);
+    // 3. Inicializa servidor NimBLE FTMS (por defecto modo Telemetria Solo-Lectura para Life Fitness CLST)
+    bool ftmsControl = loadFtmsControlEnabled();
+    ftmsServer.begin(bleCmdQueue, BLE_DEVICE_NAME, ftmsControl);
 
     // 4. Inicializa servicio Wi-Fi Debug (Web UI + Telnet + mDNS + OTA) sin bloquear
+    wifiDebug.setOtaStateHandler([](bool active) {
+        ftmsServer.setAdvertisingPaused(active);
+    });
     wifiDebug.begin(
         [](const String& cmd) { executeCLICommand(cmd); },
         []() -> String { return buildWebTelemetryJSON(); },
@@ -149,20 +156,16 @@ bool executeBridgeCommand(const BridgeCommand& cmd) {
             return csafe.setTargetIncline(cmd.value);
 
         case BridgeCommandType::START_RESUME:
-            DebugLog::println("[PUENTE] Start/Resume -> CSAFE_GOINUSE");
-            csafe.goInUse();
-            return true;
+            DebugLog::println("[PUENTE] Start/Resume -> Secuencia CSAFE GOINUSE");
+            return csafe.goInUse();
 
         case BridgeCommandType::PAUSE:
-            DebugLog::println("[PUENTE] Pause -> Velocidad 0 + CSAFE_GOREADY");
-            csafe.setTargetSpeed(0.0f);
-            vTaskDelay(pdMS_TO_TICKS(30));
-            return csafe.goReady() || true;
+            DebugLog::println("[PUENTE] Pause -> CSAFE_GOREADY");
+            return csafe.goReady();
 
         case BridgeCommandType::STOP:
             DebugLog::println("[PUENTE] Stop -> Detencion completa del tapiz");
-            csafe.stopBelt();
-            return true;
+            return csafe.stopBelt();
 
         default:
             return false;
@@ -239,11 +242,14 @@ String buildWebTelemetryJSON() {
     if (base.endsWith("}")) {
         base.remove(base.length() - 1);
     }
-    char extra[192];
+    char extra[224];
     snprintf(extra, sizeof(extra),
-             ",\"ble_connected\":%s,\"wifi_connected\":%s,\"wifi_rssi\":%ld,"
+             ",\"ble_connected\":%s,\"ble_clients\":%u,\"ftms_control\":%s,"
+             "\"wifi_connected\":%s,\"wifi_rssi\":%ld,"
              "\"free_heap\":%u,\"debug_hex\":%s,\"fw\":\"%s\"}",
              ftmsServer.isClientConnected() ? "true" : "false",
+             (unsigned int)ftmsServer.getConnectedCount(),
+             ftmsServer.isControlEnabled() ? "true" : "false",
              wifiDebug.isConnected() ? "true" : "false",
              (long)wifiDebug.getRSSI(),
              (unsigned int)ESP.getFreeHeap(),
@@ -330,6 +336,33 @@ void executeCLICommand(const String& rawInput) {
         bool ok = csafe.pollAllMetrics();
         DebugLog::printf("[CLI] Poll %s -> %s", ok ? "OK" : "TIMEOUT",
                          csafe.getTelemetryJSON().c_str());
+    } else if (input.equalsIgnoreCase("probe")) {
+        csafe.probeConsole();
+    } else if (input.startsWith("raw ") || input.startsWith("RAW ")) {
+        String hexStr = input.substring(4);
+        hexStr.trim();
+        uint8_t rawBytes[32];
+        size_t count = 0;
+        int pos = 0;
+        while (pos < (int)hexStr.length() && count < sizeof(rawBytes)) {
+            while (pos < (int)hexStr.length() && (hexStr[pos] == ' ' || hexStr[pos] == ',')) ++pos;
+            if (pos >= (int)hexStr.length()) break;
+            int start = pos;
+            while (pos < (int)hexStr.length() && hexStr[pos] != ' ' && hexStr[pos] != ',') ++pos;
+            String tok = hexStr.substring(start, pos);
+            if (tok.startsWith("0x") || tok.startsWith("0X")) tok = tok.substring(2);
+            char* endPtr = nullptr;
+            unsigned long val = strtoul(tok.c_str(), &endPtr, 16);
+            if (endPtr != tok.c_str() && *endPtr == '\0' && val <= 0xFF) {
+                rawBytes[count++] = (uint8_t)val;
+            }
+        }
+        if (count == 0) {
+            DebugLog::println("[CLI] Uso: raw <hex...> (ej: raw 91  o  raw A5 A6)");
+        } else {
+            bool ok = csafe.sendCustomPayload(rawBytes, count, 350);
+            DebugLog::printf("[CLI] RAW (%uB) -> %s", (unsigned int)count, ok ? "OK" : "TIMEOUT/ERR");
+        }
     } else if (input.equalsIgnoreCase("json")) {
         DebugLog::println(buildWebTelemetryJSON());
     } else if (input.equalsIgnoreCase("reset")) {
@@ -389,6 +422,20 @@ void executeCLICommand(const String& rawInput) {
     } else if (input.equalsIgnoreCase("strict off")) {
         ftmsServer.setStrictControlCheck(false);
         DebugLog::println("[CLI] Verificacion estricta de Request Control FTMS desactivada.");
+    } else if (input.equalsIgnoreCase("ftms control on")) {
+        saveFtmsControlEnabled(true);
+        DebugLog::println("[CLI] FTMS Control Point ACTIVADO en NVS. Reiniciando ESP32...");
+        delay(250);
+        ESP.restart();
+    } else if (input.equalsIgnoreCase("ftms control off")) {
+        saveFtmsControlEnabled(false);
+        DebugLog::println("[CLI] FTMS modo TELEMETRIA SOLO-LECTURA guardado en NVS. Reiniciando ESP32...");
+        delay(250);
+        ESP.restart();
+    } else if (input.equalsIgnoreCase("reboot")) {
+        DebugLog::println("[CLI] Reiniciando ESP32...");
+        delay(250);
+        ESP.restart();
     } else if (input.equalsIgnoreCase("wifi status")) {
         wifiDebug.printStatus();
     } else if (input.equalsIgnoreCase("wifi on")) {
@@ -414,8 +461,10 @@ void printSystemInfo() {
     DebugLog::println("-------------------- DIAGNOSTICO SISTEMA --------------------");
     DebugLog::printf(" Firmware       : %s", FIRMWARE_VERSION);
     DebugLog::printf(" Modo activo    : %s", simulator.isEnabled() ? "SIMULADOR" : "CSAFE REAL (UART2)");
-    DebugLog::printf(" BLE Cliente    : %s (Control: %s)",
-                     ftmsServer.isClientConnected() ? "CONECTADO" : "Desconectado",
+    DebugLog::printf(" BLE Clientes   : %u/%u (Modo FTMS: %s, Control: %s)",
+                     (unsigned int)ftmsServer.getConnectedCount(),
+                     (unsigned int)CONFIG_BT_NIMBLE_MAX_CONNECTIONS,
+                     ftmsServer.isControlEnabled() ? "CONTROL+TELEMETRIA" : "SOLO-LECTURA",
                      ftmsServer.isControlGranted() ? "SI" : "NO");
     DebugLog::printf(" Wi-Fi Debug    : %s (IP: %s | http://%s.local | RSSI: %ld dBm)",
                      wifiDebug.isConnected() ? "CONECTADO" : "Desconectado",
@@ -441,12 +490,30 @@ void printHelpMenu() {
     DebugLog::println("  help / ?                 - Muestra este menu");
     DebugLog::println("  info                     - Diagnostico BLE, Wi-Fi, CSAFE y RAM");
     DebugLog::println("  ping / status / poll     - Pruebas de enlace CSAFE");
+    DebugLog::println("  probe / raw <hex...>     - Sondeo individual y tramas CSAFE crudas");
     DebugLog::println("  json                     - Telemetria completa en JSON");
     DebugLog::println("  reset / idle / ready / inuse / stop");
     DebugLog::println("  speed <kmh> / incline <%>- Control manual");
     DebugLog::println("  debug hex on|off         - Sniffer crudo TX/RX en hexadecimal");
     DebugLog::println("  sim on|off / sim hr <bpm>- Simulador interno para Zwift/Kinni");
+    DebugLog::println("  ftms control on|off      - Alterna FTMS Solo-Lectura / Control Point (NVS)");
+    DebugLog::println("  reboot                   - Reinicia el ESP32");
     DebugLog::println("  wifi set \"SSID\" \"PASS\"   - Guarda Wi-Fi en NVS y conecta");
     DebugLog::println("  wifi status|on|off|clear - Gestion de Wi-Fi Debug y OTA");
     DebugLog::println("------------------------------------------------------------");
+}
+
+bool loadFtmsControlEnabled() {
+    Preferences prefs;
+    prefs.begin("ftms_cfg", true);
+    bool enabled = prefs.getBool("ctrl", false);
+    prefs.end();
+    return enabled;
+}
+
+void saveFtmsControlEnabled(bool enabled) {
+    Preferences prefs;
+    prefs.begin("ftms_cfg", false);
+    prefs.putBool("ctrl", enabled);
+    prefs.end();
 }

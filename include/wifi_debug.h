@@ -18,11 +18,13 @@ class WiFiDebugServer {
 public:
     using CommandHandler   = std::function<void(const String&)>;
     using TelemetryBuilder = std::function<String()>;
+    using OtaStateHandler  = std::function<void(bool)>;
 
     WiFiDebugServer();
 
     void begin(CommandHandler onCommand, TelemetryBuilder onTelemetry,
                const char* hostname = "lifefitness-bridge");
+    void setOtaStateHandler(OtaStateHandler handler) { _onOtaState = handler; }
 
     /**
      * @brief Procesa eventos Wi-Fi, WebServer, Telnet y OTA sin bloquear el loop principal.
@@ -54,6 +56,7 @@ private:
 
     CommandHandler   _onCommand;
     TelemetryBuilder _onTelemetry;
+    OtaStateHandler  _onOtaState;
 
     String           _hostname;
     String           _ssid;

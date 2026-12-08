@@ -2,6 +2,7 @@
 #include "debug_log.h"
 #include <ESPmDNS.h>
 #include <ArduinoOTA.h>
+#include <Update.h>
 
 #if __has_include("wifi_secrets.h")
 #include "wifi_secrets.h"
@@ -31,50 +32,163 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Life Fitness CSAFE-BLE Debug</title>
+<title>Life Fitness CSAFE-BLE Bridge</title>
 <style>
   :root{--bg:#0f172a;--card:#1e293b;--fg:#e2e8f0;--muted:#94a3b8;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444;--acc:#38bdf8}
   *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-  body{background:var(--bg);color:var(--fg);padding:14px;max-width:1050px;margin:0 auto}
-  header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:14px}
+  body{background:var(--bg);color:var(--fg);padding:14px;max-width:1080px;margin:0 auto}
+  header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+  .title-wrap{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
   h1{font-size:1.15rem;color:var(--acc)}
-  .badges{display:flex;flex-wrap:wrap;gap:6px;font-size:.8rem}
+  .gh-link{display:inline-flex;align-items:center;gap:5px;background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:999px;padding:4px 10px;font-size:.78rem;text-decoration:none}
+  .gh-link:hover{background:#334155;border-color:var(--acc);color:var(--acc)}
+  .badges{display:flex;flex-wrap:wrap;gap:6px;font-size:.78rem}
   .badge{background:var(--card);border:1px solid #334155;padding:4px 9px;border-radius:999px}
-  .ok{color:var(--ok);border-color:#166534}.err{color:var(--err);border-color:#7f1d1d}.warn{color:var(--warn);border-color:#78350f}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin-bottom:14px}
+  .ok{color:var(--ok);border-color:#166534}.err{color:var(--err);border-color:#7f1d1d}.warn{color:var(--warn);border-color:#78350f}.acc{color:var(--acc);border-color:#0369a1}
+  details.changelog{background:var(--card);border:1px solid #334155;border-radius:10px;padding:8px 12px;margin-bottom:14px;font-size:.82rem}
+  details.changelog summary{cursor:pointer;font-weight:600;color:var(--acc);list-style:none;display:flex;justify-content:space-between;align-items:center}
+  details.changelog summary::-webkit-details-marker{display:none}
+  .cl-body{margin-top:10px;padding-top:10px;border-top:1px solid #334155;display:grid;gap:8px;color:#cbd5e1}
+  .cl-ver{font-weight:700;color:var(--fg)}.cl-ver span{font-weight:400;color:var(--muted);font-size:.75rem;margin-left:6px}
+  .cl-body ul{margin-left:18px;margin-top:3px;line-height:1.45}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
   .card{background:var(--card);border:1px solid #334155;border-radius:10px;padding:10px 12px}
   .lbl{font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
   .val{font-size:1.35rem;font-weight:700;margin-top:4px}
   .sub{font-size:.75rem;color:var(--muted);margin-top:2px}
+  .ctrl-panel{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:14px}
+  .ctrl-box{background:var(--card);border:1px solid #334155;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
+  .ctrl-row{display:flex;align-items:center;justify-content:space-between;gap:6px}
+  .ctrl-val{font-size:1.25rem;font-weight:700;min-width:86px;text-align:center;color:var(--fg)}
+  .step-btn{background:#334155;color:var(--fg);border:1px solid #475569;border-radius:8px;padding:8px 10px;font-size:.85rem;font-weight:600;cursor:pointer;min-width:52px}
+  .step-btn:hover{background:#475569;border-color:var(--acc)}
+  .step-btn:active{transform:scale(.96)}
+  .session-btns{display:flex;gap:8px;flex:1;align-items:center}
+  .session-btns button{flex:1;padding:10px 12px;font-weight:700;font-size:.88rem}
+  .ctrl-note{font-size:.74rem;color:var(--muted)}
   .toolbar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
   button{background:#334155;color:var(--fg);border:1px solid #475569;border-radius:7px;padding:7px 11px;font-size:.82rem;cursor:pointer}
   button:hover{background:#475569}
   button.primary{background:#0284c7;border-color:#0369a1}
-  button.danger{background:#991b1b;border-color:#b91c1c}
-  #logbox{background:#020617;border:1px solid #334155;border-radius:10px;padding:10px;height:360px;overflow-y:auto;font-family:Consolas,Monaco,monospace;font-size:.8rem;line-height:1.4;white-space:pre-wrap;word-break:break-word}
+  button.success{background:#15803d;border-color:#166534}
+  button.warn-btn{background:#b45309;border-color:#92400e}
+  button.danger{background:#b91c1c;border-color:#dc2626}
+  button.danger:hover{background:#dc2626}
+  #logbox{background:#020617;border:1px solid #334155;border-radius:10px;padding:10px;height:320px;overflow-y:auto;font-family:Consolas,Monaco,monospace;font-size:.8rem;line-height:1.4;white-space:pre-wrap;word-break:break-word}
   .cmdbar{display:flex;gap:8px;margin-top:10px}
   input[type=text]{flex:1;background:var(--card);color:var(--fg);border:1px solid #475569;border-radius:7px;padding:8px 10px;font-family:Consolas,monospace;font-size:.88rem}
 </style>
 </head>
 <body>
 <header>
-  <h1>Life Fitness CLST &mdash; CSAFE &harr; BLE FTMS Debug</h1>
+  <div class="title-wrap">
+    <h1>Life Fitness CLST &mdash; CSAFE &harr; BLE FTMS</h1>
+    <span id="bFw" class="badge acc">FW: --</span>
+    <a class="gh-link" href="https://github.com/diegoosorno/csafe-to-ble-esp32-bridge" target="_blank" rel="noopener">GitHub &#8599;</a>
+  </div>
   <div class="badges">
     <span id="bMode" class="badge">Modo: --</span>
     <span id="bLink" class="badge">CSAFE: --</span>
     <span id="bBle"  class="badge">BLE: --</span>
+    <span id="bFtms" class="badge">FTMS: --</span>
     <span id="bWifi" class="badge">RSSI: --</span>
     <span id="bHeap" class="badge">Heap: --</span>
   </div>
 </header>
 
+<details class="changelog">
+  <summary>
+    <span id="clTitle">Historial de cambios (Changelog)</span>
+    <span style="color:var(--muted);font-weight:400">Ver / ocultar &#9662;</span>
+  </summary>
+  <div class="cl-body">
+    <div>
+      <div class="cl-ver">v3.2.0 <span>2026-12-08</span></div>
+      <ul>
+        <li>Web UI mejorada con badge de versi&oacute;n, desplegable de Changelog y enlace directo a GitHub.</li>
+        <li>Panel de controles t&aacute;ctiles en Web UI: flechas de velocidad/inclinaci&oacute;n y botones Start / Pause / STOP.</li>
+        <li>Badges de clientes BLE simult&aacute;neos (0/2) y modo FTMS activo (Solo-Lectura / Control).</li>
+      </ul>
+    </div>
+    <div>
+      <div class="cl-ver">v3.1.3 <span>2026-12-08</span></div>
+      <ul>
+        <li>Modo FTMS Telemetr&iacute;a Solo-Lectura por defecto (<code>ftms control on|off</code> en NVS) para compatibilidad limpia con Kinni/Zwift/Watchletic.</li>
+        <li>Multiconexi&oacute;n BLE simult&aacute;nea para hasta 2 dispositivos (tablet + reloj).</li>
+        <li>Interpolaci&oacute;n suave de distancia metro a metro sincronizada con los pasos de 10 m de CSAFE.</li>
+        <li>Secuencia segura FitLinxx <code>GOIDLE &rarr; GOHAVEID &rarr; GOINUSE</code> en <code>goInUse()</code>.</li>
+      </ul>
+    </div>
+    <div>
+      <div class="cl-ver">v3.1.2 <span>2026-12-08</span></div>
+      <ul>
+        <li>Correcci&oacute;n verificada en vivo de unidad de inclinaci&oacute;n Life Fitness CLST (<code>0x4C = 0.1%</code>, <code>0x4B = 0.01%</code>).</li>
+        <li>Limpieza del polling CSAFE omitiendo comandos no soportados (<code>0xA7</code>) y redundantes (<code>0x80</code>).</li>
+      </ul>
+    </div>
+    <div>
+      <div class="cl-ver">v3.1.1 <span>2026-12-08</span></div>
+      <ul>
+        <li>Lectura real de velocidad habilitada en estado local Quick Start (<code>0x09 OFFLINE</code>).</li>
+        <li>Estabilidad Wi-Fi + BLE (advertising 100&ndash;150 ms a +3 dBm, pausa BLE en OTA) y endpoint HTTP OTA <code>POST /api/ota</code>.</li>
+        <li>Comandos de diagn&oacute;stico <code>probe</code> y <code>raw &lt;hex&gt;</code>.</li>
+      </ul>
+    </div>
+    <div>
+      <div class="cl-ver">v3.1.0 <span>2026-12-06</span></div>
+      <ul>
+        <li>Arquitectura PlatformIO + NimBLE 2.x + cola FreeRTOS + Consola Web, Telnet, mDNS, OTA y NVS.</li>
+      </ul>
+    </div>
+    <div>
+      <a class="gh-link" href="https://github.com/diegoosorno/csafe-to-ble-esp32-bridge/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Ver CHANGELOG.md completo en GitHub &#8599;</a>
+    </div>
+  </div>
+</details>
+
 <section class="grid">
-  <div class="card"><div class="lbl">Velocidad</div><div class="val" id="vSpd">0.00</div><div class="sub" id="vSpdMph">0.00 mph</div></div>
-  <div class="card"><div class="lbl">Inclinacion</div><div class="val" id="vInc">0.0 %</div><div class="sub" id="vState">OFFLINE</div></div>
+  <div class="card"><div class="lbl">Velocidad</div><div class="val" id="vSpd">0.00 km/h</div><div class="sub" id="vSpdMph">0.00 mph</div></div>
+  <div class="card"><div class="lbl">Inclinaci&oacute;n</div><div class="val" id="vInc">0.0 %</div><div class="sub" id="vState">OFFLINE</div></div>
   <div class="card"><div class="lbl">Distancia</div><div class="val" id="vDst">0.00 km</div><div class="sub" id="vDstM">0 m</div></div>
   <div class="card"><div class="lbl">Tiempo</div><div class="val" id="vTim">00:00:00</div><div class="sub" id="vCal">0 kcal</div></div>
-  <div class="card"><div class="lbl">Ritmo Cardiaco</div><div class="val" id="vHr">0 bpm</div><div class="sub" id="vPwr">0 W</div></div>
+  <div class="card"><div class="lbl">Ritmo Card&iacute;aco</div><div class="val" id="vHr">0 bpm</div><div class="sub" id="vPwr">0 W</div></div>
   <div class="card"><div class="lbl">Unidades CSAFE</div><div class="val" style="font-size:.95rem" id="vUnits">--</div><div class="sub" id="vPkts">RX:0 ERR:0</div></div>
+</section>
+
+<section class="ctrl-panel">
+  <div class="ctrl-box">
+    <div class="lbl">Control de Velocidad (km/h)</div>
+    <div class="ctrl-row">
+      <button class="step-btn" onclick="stepSpeed(-0.5)" title="Bajar 0.5 km/h">&#9660; 0.5</button>
+      <button class="step-btn" onclick="stepSpeed(-0.1)" title="Bajar 0.1 km/h">&#9660; 0.1</button>
+      <div class="ctrl-val" id="cSpd">0.0</div>
+      <button class="step-btn" onclick="stepSpeed(0.1)" title="Subir 0.1 km/h">&#9650; 0.1</button>
+      <button class="step-btn" onclick="stepSpeed(0.5)" title="Subir 0.5 km/h">&#9650; 0.5</button>
+    </div>
+    <div class="ctrl-note" id="ctrlHint">Rango 0.8 &ndash; 20.0 km/h (en consola CLST requiere soporte de escritura CSAFE o modo Simulador).</div>
+  </div>
+
+  <div class="ctrl-box">
+    <div class="lbl">Control de Inclinaci&oacute;n (%)</div>
+    <div class="ctrl-row">
+      <button class="step-btn" onclick="stepIncline(-1.0)" title="Bajar 1.0%">&#9660; 1.0</button>
+      <button class="step-btn" onclick="stepIncline(-0.5)" title="Bajar 0.5%">&#9660; 0.5</button>
+      <div class="ctrl-val" id="cInc">0.0%</div>
+      <button class="step-btn" onclick="stepIncline(0.5)" title="Subir 0.5%">&#9650; 0.5</button>
+      <button class="step-btn" onclick="stepIncline(1.0)" title="Subir 1.0%">&#9650; 1.0</button>
+    </div>
+    <div class="ctrl-note">Rango 0.0 &ndash; 15.0 % en pasos de 0.5 %.</div>
+  </div>
+
+  <div class="ctrl-box">
+    <div class="lbl">Control de Sesi&oacute;n</div>
+    <div class="session-btns">
+      <button class="success" onclick="sendCmd('inuse')">&#9654; Start</button>
+      <button class="warn-btn" onclick="sendCmd('ready')">&#9208; Pause</button>
+      <button class="danger" onclick="sendCmd('stop')">&#9632; STOP</button>
+    </div>
+    <div class="ctrl-note" id="cmdFeedback">Listo. Start usa secuencia segura GOIDLE &rarr; GOHAVEID &rarr; GOINUSE.</div>
+  </div>
 </section>
 
 <section class="toolbar">
@@ -82,17 +196,17 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   <button onclick="sendCmd('debug hex off')">HEX OFF</button>
   <button onclick="sendCmd('ping')">Ping</button>
   <button onclick="sendCmd('poll')">Poll</button>
+  <button class="primary" onclick="sendCmd('probe')">Probe</button>
   <button onclick="sendCmd('info')">Info</button>
   <button onclick="sendCmd('sim on')">Sim ON</button>
   <button onclick="sendCmd('sim off')">Sim OFF</button>
-  <button class="danger" onclick="sendCmd('stop')">Stop</button>
   <button onclick="clearView()">Limpiar pantalla</button>
 </section>
 
 <div id="logbox">Conectando con ESP32...</div>
 
 <form class="cmdbar" onsubmit="submitInput(event)">
-  <input id="cmdInput" type="text" placeholder="Comando CLI (ej: help, debug hex on, speed 6.5, wifi status)..." autocomplete="off">
+  <input id="cmdInput" type="text" placeholder="Comando CLI (ej: help, probe, raw 91, speed 6.5, ftms control on|off)..." autocomplete="off">
   <button class="primary" type="submit">Enviar</button>
 </form>
 
@@ -100,6 +214,10 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 let logSeq = 0;
 const logEl = document.getElementById('logbox');
 let firstLoad = true;
+let curSpeed = 0.0;
+let curIncline = 0.0;
+let telemBusy = false;
+let logsBusy = false;
 
 function setBadge(id, text, cls){
   const el = document.getElementById(id);
@@ -108,18 +226,30 @@ function setBadge(id, text, cls){
 }
 
 async function pollTelemetry(){
+  if(telemBusy) return;
+  telemBusy = true;
   try{
     const r = await fetch('/api/telemetry');
     if(!r.ok) return;
     const d = await r.json();
+    curSpeed = Number(d.speed_kmh || 0);
+    curIncline = Number(d.incline_pct || 0);
+    if(d.fw){
+      setBadge('bFw', 'v' + d.fw, 'acc');
+      document.getElementById('clTitle').textContent = 'Changelog \u2014 v' + d.fw;
+    }
     setBadge('bMode', 'Modo: ' + (d.mode || '').toUpperCase(), d.mode==='sim' ? 'warn' : '');
     setBadge('bLink', 'CSAFE: ' + (d.connected ? 'ON' : 'OFF'), d.connected ? 'ok' : 'err');
-    setBadge('bBle',  'BLE: ' + (d.ble_connected ? 'ON' : 'OFF'), d.ble_connected ? 'ok' : '');
+    const bleClients = (typeof d.ble_clients === 'number') ? d.ble_clients : (d.ble_connected ? 1 : 0);
+    setBadge('bBle',  'BLE: ' + bleClients + '/2', bleClients > 0 ? 'ok' : '');
+    setBadge('bFtms', 'FTMS: ' + (d.ftms_control ? 'Control' : 'Telemetria'), d.ftms_control ? 'warn' : 'acc');
     setBadge('bWifi', 'RSSI: ' + (d.wifi_rssi || 0) + ' dBm', '');
     setBadge('bHeap', 'Heap: ' + Math.round((d.free_heap || 0)/1024) + ' KB', '');
-    document.getElementById('vSpd').textContent = (d.speed_kmh || 0).toFixed(2) + ' km/h';
+    document.getElementById('vSpd').textContent = curSpeed.toFixed(2) + ' km/h';
     document.getElementById('vSpdMph').textContent = (d.speed_mph || 0).toFixed(2) + ' mph';
-    document.getElementById('vInc').textContent = (d.incline_pct || 0).toFixed(1) + ' %';
+    document.getElementById('vInc').textContent = curIncline.toFixed(1) + ' %';
+    document.getElementById('cSpd').textContent = curSpeed.toFixed(1);
+    document.getElementById('cInc').textContent = curIncline.toFixed(1) + '%';
     document.getElementById('vState').textContent = (d.state || '--') + ' (prev:' + (d.prev || '--') + ')';
     document.getElementById('vDst').textContent = (d.distance_km || 0).toFixed(2) + ' km';
     document.getElementById('vDstM').textContent = (d.distance_m || 0) + ' m';
@@ -127,14 +257,20 @@ async function pollTelemetry(){
     document.getElementById('vCal').textContent = (d.calories || 0) + ' kcal';
     document.getElementById('vHr').textContent = (d.heart_rate || 0) + ' bpm';
     document.getElementById('vPwr').textContent = (d.power_w || 0) + ' W';
+    document.getElementById('ctrlHint').textContent = (d.mode === 'sim')
+      ? 'Modo SIMULADOR activo: velocidad e inclinacion responden al instante.'
+      : 'Modo CSAFE real: Start/Stop activos; velocidad/inclinacion dependen del firmware de consola.';
     if(d.units){
       document.getElementById('vUnits').textContent = 'S:' + d.units.spd + ' G:' + d.units.grd + ' D:' + d.units.dst;
     }
     document.getElementById('vPkts').textContent = 'RX:' + (d.rx_pkts||0) + ' ERR:' + (d.chk_errs||0) + ' TO:' + (d.timeouts||0);
   }catch(e){}
+  finally{ telemBusy = false; }
 }
 
 async function pollLogs(){
+  if(logsBusy) return;
+  logsBusy = true;
   try{
     const r = await fetch('/api/logs?since=' + logSeq);
     if(!r.ok) return;
@@ -150,14 +286,41 @@ async function pollLogs(){
     }
     if(typeof d.next === 'number') logSeq = d.next;
   }catch(e){}
+  finally{ logsBusy = false; }
 }
 
 async function sendCmd(cmd){
   if(!cmd) return;
+  const fb = document.getElementById('cmdFeedback');
+  if(fb) fb.textContent = 'Enviando: ' + cmd + ' ...';
   try{
-    await fetch('/api/cmd?c=' + encodeURIComponent(cmd), { method: 'POST' });
-    setTimeout(pollLogs, 120);
-  }catch(e){}
+    const r = await fetch('/api/cmd?c=' + encodeURIComponent(cmd), { method: 'POST' });
+    if(fb) fb.textContent = r.ok ? ('Comando enviado: ' + cmd) : ('Error enviando: ' + cmd);
+    setTimeout(pollLogs, 150);
+    setTimeout(pollTelemetry, 250);
+  }catch(e){
+    if(fb) fb.textContent = 'Sin respuesta del ESP32';
+  }
+}
+
+function stepSpeed(delta){
+  let next = curSpeed + delta;
+  if(delta > 0 && curSpeed < 0.8){
+    next = 0.8;
+  } else if(delta < 0 && next < 0.8){
+    next = 0.0;
+  }
+  next = Math.max(0.0, Math.min(20.0, Math.round(next * 10) / 10));
+  curSpeed = next;
+  document.getElementById('cSpd').textContent = next.toFixed(1);
+  sendCmd('speed ' + next.toFixed(1));
+}
+
+function stepIncline(delta){
+  let next = Math.max(0.0, Math.min(15.0, Math.round((curIncline + delta) * 10) / 10));
+  curIncline = next;
+  document.getElementById('cInc').textContent = next.toFixed(1) + '%';
+  sendCmd('incline ' + next.toFixed(1));
 }
 
 function submitInput(ev){
@@ -174,7 +337,7 @@ function clearView(){ logEl.textContent = ''; }
 pollTelemetry();
 pollLogs();
 setInterval(pollTelemetry, 1000);
-setInterval(pollLogs, 500);
+setInterval(pollLogs, 800);
 </script>
 </body>
 </html>)rawliteral";
@@ -328,6 +491,47 @@ void WiFiDebugServer::setupWebRoutes() {
         _webServer.send(200, "application/json", "{\"ok\":true}");
     });
 
+    _webServer.on("/api/ota", HTTP_POST,
+        [this]() {
+            bool ok = !Update.hasError();
+            _otaInProgress = false;
+            if (!ok && _onOtaState) _onOtaState(false);
+            _webServer.send(ok ? 200 : 500, "application/json",
+                            ok ? "{\"ok\":true,\"msg\":\"OTA OK, rebooting\"}"
+                               : "{\"ok\":false,\"msg\":\"OTA failed\"}");
+            if (ok) {
+                delay(300);
+                ESP.restart();
+            }
+        },
+        [this]() {
+            HTTPUpload& upload = _webServer.upload();
+            if (upload.status == UPLOAD_FILE_START) {
+                _otaInProgress = true;
+                if (_onOtaState) _onOtaState(true);
+                DebugLog::printf("[HTTP-OTA] Inicio: %s", upload.filename.c_str());
+                if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+                    DebugLog::printf("[HTTP-OTA] Error begin: %s", Update.errorString());
+                }
+            } else if (upload.status == UPLOAD_FILE_WRITE) {
+                if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+                    DebugLog::printf("[HTTP-OTA] Error write: %s", Update.errorString());
+                }
+            } else if (upload.status == UPLOAD_FILE_END) {
+                if (Update.end(true)) {
+                    DebugLog::printf("[HTTP-OTA] OK (%u bytes). Reiniciando...", (unsigned int)upload.totalSize);
+                } else {
+                    DebugLog::printf("[HTTP-OTA] Error end: %s", Update.errorString());
+                }
+            } else if (upload.status == UPLOAD_FILE_ABORTED) {
+                Update.abort();
+                _otaInProgress = false;
+                if (_onOtaState) _onOtaState(false);
+                DebugLog::println("[HTTP-OTA] Abortado.");
+            }
+        }
+    );
+
     _webServer.onNotFound([this]() {
         _webServer.send(404, "text/plain", "Not Found");
     });
@@ -342,8 +546,10 @@ void WiFiDebugServer::startNetworkServices() {
     }
 
     ArduinoOTA.setHostname(_hostname.c_str());
+    ArduinoOTA.setTimeout(5000);
     ArduinoOTA.onStart([this]() {
         _otaInProgress = true;
+        if (_onOtaState) _onOtaState(true);
         DebugLog::println("[OTA] Iniciando actualizacion de firmware por Wi-Fi...");
     });
     ArduinoOTA.onEnd([this]() {
@@ -352,6 +558,7 @@ void WiFiDebugServer::startNetworkServices() {
     });
     ArduinoOTA.onError([this](ota_error_t error) {
         _otaInProgress = false;
+        if (_onOtaState) _onOtaState(false);
         DebugLog::printf("[OTA] Error #%u durante actualizacion.", (unsigned int)error);
     });
     ArduinoOTA.begin();
