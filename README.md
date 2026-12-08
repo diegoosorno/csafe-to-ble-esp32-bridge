@@ -10,7 +10,7 @@ Pasarela inalámbrica sobre **PlatformIO + ESP32 WROOM-32 + NimBLE-Arduino 2.x**
 
 ---
 
-## Características Principales (`v3.3.1`)
+## Características Principales (`v3.4.0`)
 
 - **Doble perfil Bluetooth SIG en paralelo (FTMS + RSC):** anuncia ambos servicios (`0x1826` y `0x1814`) dentro del límite de 31 bytes del paquete de *advertising*, con notificaciones a 2 Hz.
 - **Multiconexión BLE (hasta 2 dispositivos simultáneos):** permite conectar a la vez, por ejemplo, una tablet/PC (Zwift/Kinni vía FTMS) y un reloj deportivo (vía FTMS o RSC).
@@ -19,7 +19,8 @@ Pasarela inalámbrica sobre **PlatformIO + ESP32 WROOM-32 + NimBLE-Arduino 2.x**
   - Soporta telemetría en sesiones manuales *Quick Start* (estado CSAFE `0x09 OFFLINE`).
   - Decodificación automática de unidades FitLinxx (`0x31 = 0.1 km/h`, `0x4C = 0.1%`, `0x23 = 0.01 km`).
   - **Interpolación suave de distancia metro a metro** entre cada salto de 10 m de la consola, sincronizada sin retrocesos.
-  - Secuencia segura de sesión FitLinxx (`GOIDLE → GOHAVEID → GOINUSE`).
+  - Secuencia atómica de sesión FitLinxx (`GOIDLE → GOHAVEID → SETUSERINFO 0x2B → GOINUSE`) con perfil de usuario persistente en NVS (`70 kg / 35 años` por defecto, editable con `user set`).
+  - Anexado `0x80 (GETSTATUS)` a los comandos largos de escritura (`SETSPEED`, `SETGRADE`, `SETUSERINFO`) para ACK inmediato en la consola Life Fitness CLST.
 - **Web UI completa (`http://lifefitness-bridge.local`):**
   - Tarjetas de telemetría en tiempo real, badge de versión de firmware, **Changelog desplegable** y enlace directo a GitHub.
   - **Información del Hardware:** marca, modelo, firmware de consola, número de serie, sistema de unidades, **odómetro total de fábrica**, programa activo, chips de **capabilities CSAFE detectadas** y datos del ESP32/BLE.
@@ -179,7 +180,8 @@ Más detalles en [docs/diagrama_conexion.md](docs/diagrama_conexion.md) y [docs/
 | `ftms control on\|off` | Alterna entre **Telemetría Solo-Lectura** (default) y **Control Point FTMS** (persistido en NVS, reinicia ESP32) |
 | `sim on\|off` / `sim hr <bpm>` | Activa el simulador físico integrado para pruebas sin caminadora |
 | `speed <kmh>` / `incline <%>` | Ajusta velocidad (`0.0` o `0.8–20.0`) o inclinación (`0.0–15.0%`) |
-| `inuse` / `ready` / `idle` / `stop` / `reset` | Comandos de control de sesión CSAFE (`inuse` usa `GOIDLE → GOHAVEID → GOINUSE`) |
+| `user set <kg> [edad] [M\|F]` | Guarda en NVS el perfil de usuario enviado por `SETUSERINFO (0x2B)` al iniciar (`70 kg / 35 / M` por defecto) |
+| `inuse` / `ready` / `idle` / `stop` / `reset` | Comandos de control de sesión CSAFE (`inuse` usa `GOIDLE → GOHAVEID → SETUSERINFO → GOINUSE`) |
 | `wifi set "SSID" "PASS"` | Guarda credenciales Wi-Fi en NVS y conecta |
 | `wifi status\|on\|off\|clear` | Consulta estado o controla la radio Wi-Fi |
 | `ping` / `poll` / `json` / `reboot` / `help` | Pruebas rápidas de enlace, volcado JSON y reinicio |

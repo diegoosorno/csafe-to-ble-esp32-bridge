@@ -50,9 +50,14 @@ public:
     bool queryCadence();
     bool queryPower();
 
-    // Comandos de control
+    // Comandos de control y perfil de usuario
     bool setTargetSpeed(float speed_kmh);
     bool setTargetIncline(float incline_percent);
+    bool setUserInfo(uint16_t weight_kg, uint8_t age, uint8_t gender = 1);
+    void setUserProfile(uint16_t weight_kg, uint8_t age, uint8_t gender = 1);
+    uint16_t getUserWeightKg() const { return _userWeightKg; }
+    uint8_t  getUserAge() const { return _userAge; }
+    uint8_t  getUserGender() const { return _userGender; }
 
     const TreadmillTelemetry_t& getTelemetry() const { return _telemetry; }
     const TreadmillHardwareInfo_t& getHardwareInfo() const { return _hwInfo; }
@@ -72,6 +77,11 @@ private:
 
     TreadmillTelemetry_t    _telemetry;
     TreadmillHardwareInfo_t _hwInfo;
+
+    // Perfil de usuario por defecto enviado en SETUSERINFO (0x2B) durante goInUse()
+    uint16_t _userWeightKg;
+    uint8_t  _userAge;
+    uint8_t  _userGender;
 
     // Interpolacion suave de distancia metro-a-metro sincronizada con saltos de 10 m de CSAFE
     float    _smoothDistanceMeters;

@@ -556,4 +556,23 @@ size_t buildSetInclinePayload(float incline_pct, uint8_t preferred_unit,
     return 5;
 }
 
+size_t buildSetUserInfoPayload(uint16_t weight_kg, uint8_t age, uint8_t gender,
+                               uint8_t* out_payload, size_t max_len) {
+    if (out_payload == nullptr || max_len < 7) return 0;
+    if (weight_kg < 20) weight_kg = 20;
+    if (weight_kg > 250) weight_kg = 250;
+    if (age < 10) age = 10;
+    if (age > 99) age = 99;
+    if (gender != 1 && gender != 2) gender = 1;
+
+    out_payload[0] = CSAFE_SETUSERINFO_CMD;
+    out_payload[1] = 0x05;
+    out_payload[2] = (uint8_t)(weight_kg & 0xFF);
+    out_payload[3] = (uint8_t)((weight_kg >> 8) & 0xFF);
+    out_payload[4] = (uint8_t)CSAFE_UNIT_KG;
+    out_payload[5] = age;
+    out_payload[6] = gender;
+    return 7;
+}
+
 } // namespace csafe_codec

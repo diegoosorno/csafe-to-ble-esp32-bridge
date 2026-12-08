@@ -7,6 +7,9 @@ CSAFEMaster::CSAFEMaster()
       _txPin(17),
       _baud(9600),
       _debugHex(false),
+      _userWeightKg(70),
+      _userAge(35),
+      _userGender(1),
       _smoothDistanceMeters(0.0f),
       _lastRawDistanceMeters(0),
       _lastDistanceUpdateMs(0) {
@@ -158,8 +161,8 @@ bool CSAFEMaster::goHaveId() {
 }
 
 bool CSAFEMaster::goInUse() {
-    // Secuencia segura FitLinxx verificada en Life Fitness CLST:
-    // READY -> GOIDLE -> GOHAVEID (0x83) -> GOINUSE (0x85)
+    // Secuencia atomica FitLinxx verificada en Life Fitness CLST (<300 ms en UART2):
+    // READY -> GOIDLE (0x82) -> GOHAVEID (0x83) -> SETUSERINFO (0x2B+0x80) -> GOINUSE (0x85)
     if (_telemetry.state == CSAFE_STATE_READY) {
         goIdle();
         vTaskDelay(pdMS_TO_TICKS(60));
@@ -168,8 +171,12 @@ bool CSAFEMaster::goInUse() {
         goHaveId();
         vTaskDelay(pdMS_TO_TICKS(80));
     }
+    if (_telemetry.state == CSAFE_STATE_HAVE_ID) {
+        setUserInfo(_userWeightKg, _userAge, _userGender);
+        vTaskDelay(pdMS_TO_TICKS(80));
+    }
     uint8_t cmd = CSAFE_GOINUSE_CMD;
-    return sendRawPayload(&cmd, 1, 300);
+    return sendRawPayload(&cmd, 1, 350);
 }
 
 bool CSAFEMaster::goFinished() {
@@ -336,19 +343,38 @@ void CSAFEMaster::updateSmoothDistance(uint32_t now_ms) {
     _lastDistanceUpdateMs      = now_ms;
 }
 
-bool CSAFEMaster::setTargetSpeed(float speed_kmh) {
-    uint8_t payload[5];
-    size_t len = csafe_codec::buildSetSpeedPayload(
-        speed_kmh, _telemetry.last_speed_unit, payload, sizeof(payload));
+void CSAFEMaster::setUserProfile(uint16_t weight_kg, uint8_t age, uint8_t gender) {
+    if (weight_kg >= 20 && weight_kg <= 250) _userWeightKg = weight_kg;
+    if (age >= 10 && age <= 99) _userAge = age;
+    if (gender == 1 || gender == 2) _userGender = gender;
+}
+
+bool CSAFEMaster::setUserInfo(uint16_t weight_kg, uint8_t age, uint8_t gender) {
+    uint8_t payload[8];
+    size_t len = csafe_codec::buildSetUserInfoPayload(weight_kg, age, gender, payload, 7);
     if (len == 0) return false;
+    // Anexar GETSTATUS (0x80) para que la consola Life Fitness CLST responda ACK inmediato
+    payload[len++] = CSAFE_GETSTATUS_CMD;
+    return sendRawPayload(payload, len, 350);
+}
+
+bool CSAFEMaster::setTargetSpeed(float speed_kmh) {
+    uint8_t payload[6];
+    size_t len = csafe_codec::buildSetSpeedPayload(
+        speed_kmh, _telemetry.last_speed_unit, payload, 5);
+    if (len == 0) return false;
+    // Anexar GETSTATUS (0x80) para ACK inmediato en Life Fitness CLST
+    payload[len++] = CSAFE_GETSTATUS_CMD;
     return sendRawPayload(payload, len, 350);
 }
 
 bool CSAFEMaster::setTargetIncline(float incline_percent) {
-    uint8_t payload[5];
+    uint8_t payload[6];
     size_t len = csafe_codec::buildSetInclinePayload(
-        incline_percent, _telemetry.last_grade_unit, payload, sizeof(payload));
+        incline_percent, _telemetry.last_grade_unit, payload, 5);
     if (len == 0) return false;
+    // Anexar GETSTATUS (0x80) para ACK inmediato en Life Fitness CLST
+    payload[len++] = CSAFE_GETSTATUS_CMD;
     return sendRawPayload(payload, len, 350);
 }
 

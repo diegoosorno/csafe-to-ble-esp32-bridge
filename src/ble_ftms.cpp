@@ -39,7 +39,7 @@ void BLE_FTMS_Server::begin(QueueHandle_t cmdQueue, const char* deviceName, bool
                      _deviceName.c_str(),
                      _controlEnabled ? "CONTROL+TELEMETRIA" : "TELEMETRIA SOLO-LECTURA");
     NimBLEDevice::init(_deviceName.c_str());
-    NimBLEDevice::setPower(6); // +6 dBm: enlace BLE solido (evita reason=520) sin saturar Wi-Fi
+    NimBLEDevice::setPower(3); // +3 dBm: mejor coexistencia Wi-Fi/HTTP + BLE estable
 
     // 1. Crear servidor NimBLE
     _pServer = NimBLEDevice::createServer();

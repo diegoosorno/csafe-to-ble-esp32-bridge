@@ -84,6 +84,7 @@
 #define CSAFE_SETPROGRAM_CMD        0x24  ///< Configurar programa de entrenamiento
 #define CSAFE_SETSPEED_CMD          0x25  ///< Establecer velocidad objetivo (2 bytes + unit)
 #define CSAFE_SETGRADE_CMD          0x28  ///< Establecer inclinacion objetivo (2 bytes + unit)
+#define CSAFE_SETUSERINFO_CMD       0x2B  ///< Configurar datos de usuario (peso 2B + unit + edad + genero)
 #define CSAFE_SETTARGETHR_CMD       0x30  ///< Configurar FC objetivo
 
 // =============================================================================
@@ -108,6 +109,9 @@ typedef enum {
     CSAFE_UNIT_KM_0_01          = 0x23,  ///< 0.01 km
     CSAFE_UNIT_METER            = 0x24,  ///< 1 metro
     CSAFE_UNIT_METER_0_1        = 0x25,  ///< 0.1 metro
+
+    // Peso (Metrico / FitLinxx)
+    CSAFE_UNIT_KG               = 0x27,  ///< 1 kg (verificado en Life Fitness CLST GETUSERINFO 0xAB)
 
     // Velocidad (Metrico)
     CSAFE_UNIT_KMH              = 0x30,  ///< 1 km/h

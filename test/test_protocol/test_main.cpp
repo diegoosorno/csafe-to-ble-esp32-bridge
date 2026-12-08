@@ -321,6 +321,18 @@ void test_csafe_parse_real_lifefitness_hardware_info(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.05f, 56747.65f, (float)hw.odometer_km);
 }
 
+void test_csafe_build_set_user_info(void) {
+    uint8_t cmd[8];
+    size_t len = csafe_codec::buildSetUserInfoPayload(70, 35, 1, cmd, sizeof(cmd));
+    TEST_ASSERT_EQUAL_UINT32(7, len);
+    TEST_ASSERT_EQUAL_HEX8(CSAFE_SETUSERINFO_CMD, cmd[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x05, cmd[1]);
+    TEST_ASSERT_EQUAL_UINT16(70, (uint16_t)cmd[2] | ((uint16_t)cmd[3] << 8));
+    TEST_ASSERT_EQUAL_HEX8(CSAFE_UNIT_KG, cmd[4]);
+    TEST_ASSERT_EQUAL_UINT8(35, cmd[5]);
+    TEST_ASSERT_EQUAL_UINT8(1, cmd[6]);
+}
+
 int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
@@ -338,5 +350,6 @@ int main(int argc, char** argv) {
     RUN_TEST(test_ftms_features_ranges_and_advertising);
     RUN_TEST(test_rsc_measurement_and_feature_packets);
     RUN_TEST(test_csafe_parse_real_lifefitness_hardware_info);
+    RUN_TEST(test_csafe_build_set_user_info);
     return UNITY_END();
 }

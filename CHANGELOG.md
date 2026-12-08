@@ -6,6 +6,17 @@ Repositorio oficial: [diegoosorno/csafe-to-ble-esp32-bridge](https://github.com/
 
 ---
 
+## [3.4.0] - 2026-12-08
+### Añadido
+- **Secuencia atómica de arranque FitLinxx (`CSAFEMaster::goInUse()`):** ejecuta `GOIDLE (0x82)` → `GOHAVEID (0x83)` → **`SETUSERINFO (0x2B + 0x80)`** → `GOINUSE (0x85)` en `<300 ms` directamente en UART2, enviando el peso en kg (`0x27`), edad y género para evitar el aviso de peso manual en la consola Life Fitness CLST.
+- **Perfil de usuario persistente en NVS:** valores por defecto `70 kg`, `35 años`, `M`, configurables mediante `user set <kg> [edad] [M|F]` y `user status`, y visibles en la tarjeta de **Información del Hardware** de la Web UI (`/api/hardware`).
+- **ACK inmediato en comandos largos de escritura CSAFE:** anexado `CSAFE_GETSTATUS_CMD (0x80)` al final de `SETSPEED (0x25)`, `SETGRADE (0x28)` y `SETUSERINFO (0x2B)` tras verificar en hardware real que la consola Life Fitness CLST ejecuta dichos comandos y responde `PREV_OK` al instante cuando incluye `0x80`.
+
+### Mejorado
+- Potencia de transmisión BLE restaurada a `+3 dBm` (manteniendo `0x2AD4`/`0x2AD5`/`0x2AD9` presentes para Kinni) para recuperar la fluidez de la API HTTP/Web UI y OTA por Wi-Fi.
+
+---
+
 ## [3.3.2] - 2026-12-08
 ### Corregido
 - **Compatibilidad de conexión con Kinni:** las características FTMS `0x2AD4` (Speed Range), `0x2AD5` (Incline Range) y `0x2AD9` (Control Point) se mantienen siempre expuestas en la tabla GATT incluso en modo Telemetría Solo-Lectura (`ftms_control=false`), aceptando `Request Control`/`Start`/`Stop` y respondiendo `NOT_SUPPORTED (0x02)` a `SetSpeed`/`SetIncline` en coherencia con `0x2ACC`.

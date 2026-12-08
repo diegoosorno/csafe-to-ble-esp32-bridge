@@ -2,7 +2,7 @@
 
 **Proyecto:** Pasarela de Comunicación CSAFE a BLE FTMS para Caminadora CLST-DMHXX-01  
 **Dispositivo:** ESP32 WROOM-32 + Transceptor MAX3232  
-**Última Actualización:** 2026-12-08 (Versión 3.3.0 - BLE RSC Footpod 0x1814 + Información del Hardware CSAFE en Web UI)  
+**Última Actualización:** 2026-12-08 (Versión 3.4.0 - Secuencia Atómica FitLinxx con SETUSERINFO 0x2B + ACK 0x80 en Escrituras)  
 
 ---
 
@@ -22,6 +22,7 @@
 | **Fase 10** | Debug Remoto por Wi-Fi (Consola Web, Telnet, mDNS, OTA y NVS) | ✅ **Completado** |
 | **Fase 11** | Validación Real Life Fitness CLST, HTTP OTA, Distancia Fluida, Multiconexión BLE y Web UI v3.2 | ✅ **Completado** |
 | **Fase 12** | Servicio BLE RSC (`0x1814`) + Panel de Información del Hardware y Capabilities CSAFE (`v3.3.0`) | ✅ **Completado** |
+| **Fase 13** | Secuencia Atómica FitLinxx (`SETUSERINFO 0x2B` + NVS) y ACK `+0x80` en Escrituras CSAFE (`v3.4.0`) | ✅ **Completado** |
 
 ---
 
@@ -87,3 +88,7 @@
 - [x] **T12.1:** Implementar módulo portable `lib/protocol/rsc_packet.h/.cpp` y servicio GATT BLE RSC (`0x1814`, `0x2A53`, `0x2A54`, `0x2A5D`) en paralelo a FTMS con anuncio dual (`<= 31 B`).
 - [x] **T12.2:** Añadir `TreadmillHardwareInfo_t`, parser de `GETVERSION`/`GETUNITS`/`GETSERIAL`/`GETODOMETER`/`GETPROGRAM` y detección de capabilities CSAFE, con consulta automática al conectar y refresco de odómetro cada 60 s.
 - [x] **T12.3:** Exponer endpoint `GET /api/hardware`, comando CLI `hwinfo` y apartado visual **Información del Hardware** en la Web UI.
+
+### Fase 13: Secuencia Atómica FitLinxx y Escrituras CSAFE con ACK (v3.4.0)
+- [x] **T13.1:** Implementar `buildSetUserInfoPayload()` (`0x2B`, unidad `0x27` kg) y persistencia NVS (`user set <kg> [edad] [M|F]`, por defecto `70 kg / 35 años / M`).
+- [x] **T13.2:** Anexar `CSAFE_GETSTATUS_CMD (0x80)` a `SETSPEED`, `SETGRADE` y `SETUSERINFO` y unificar la secuencia atómica `GOIDLE → GOHAVEID → SETUSERINFO → GOINUSE` en `CSAFEMaster::goInUse()`.

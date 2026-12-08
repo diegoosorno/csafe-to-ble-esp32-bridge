@@ -45,6 +45,8 @@ bool          hwInfoQueriedOnce    = false;
 // Prototipos
 bool loadFtmsControlEnabled();
 void saveFtmsControlEnabled(bool enabled);
+void loadUserProfile(uint16_t& weight_kg, uint8_t& age, uint8_t& gender);
+void saveUserProfile(uint16_t weight_kg, uint8_t age, uint8_t gender);
 void processBleCommandQueue();
 bool executeBridgeCommand(const BridgeCommand& cmd);
 void processUsbSerialCLI();
@@ -80,8 +82,14 @@ void setup() {
         DebugLog::println("[FATAL] No se pudo crear la cola de comandos FreeRTOS.");
     }
 
-    // 2. Inicializa driver CSAFE sobre UART2
+    // 2. Inicializa driver CSAFE sobre UART2 + carga perfil de usuario NVS (default 70 kg, 35 anos, M)
     csafe.begin(&Serial2, ESP32_RX2_PIN, ESP32_TX2_PIN, CSAFE_BAUDRATE);
+    uint16_t uWeight = 70;
+    uint8_t uAge = 35, uGender = 1;
+    loadUserProfile(uWeight, uAge, uGender);
+    csafe.setUserProfile(uWeight, uAge, uGender);
+    DebugLog::printf("[INIT] Perfil usuario CSAFE: %u kg, %u anos, %s",
+                     (unsigned int)uWeight, (unsigned int)uAge, (uGender == 2) ? "F" : "M");
 
     // 3. Inicializa servidor NimBLE FTMS (por defecto modo Telemetria Solo-Lectura para Life Fitness CLST)
     bool ftmsControl = loadFtmsControlEnabled();
@@ -329,7 +337,8 @@ String buildWebHardwareJSON() {
         "\"ble_max_clients\":%u,"
         "\"ftms_control\":%s,"
         "\"rsc_enabled\":%s,"
-        "\"ble_services\":[\"FTMS 0x1826\",\"RSC 0x1814\",\"DevInfo 0x180A\"]"
+        "\"ble_services\":[\"FTMS 0x1826\",\"RSC 0x1814\",\"DevInfo 0x180A\"],"
+        "\"user_weight_kg\":%u,\"user_age\":%u,\"user_gender\":\"%s\""
         "}}",
         hw.cap_probed ? "true" : "false",
         hw.has_version ? "true" : "false",
@@ -381,7 +390,10 @@ String buildWebHardwareJSON() {
         (unsigned int)ftmsServer.getConnectedCount(),
         (unsigned int)CONFIG_BT_NIMBLE_MAX_CONNECTIONS,
         ftmsServer.isControlEnabled() ? "true" : "false",
-        ftmsServer.isRscEnabled() ? "true" : "false"
+        ftmsServer.isRscEnabled() ? "true" : "false",
+        (unsigned int)csafe.getUserWeightKg(),
+        (unsigned int)csafe.getUserAge(),
+        (csafe.getUserGender() == 2) ? "F" : "M"
     );
     return String(buf);
 }
@@ -562,6 +574,39 @@ void executeCLICommand(const String& rawInput) {
         DebugLog::println("[CLI] FTMS modo TELEMETRIA SOLO-LECTURA guardado en NVS. Reiniciando ESP32...");
         delay(250);
         ESP.restart();
+    } else if (input.equalsIgnoreCase("user") || input.equalsIgnoreCase("user status")) {
+        DebugLog::printf("[CLI] Perfil usuario CSAFE: %u kg, %u anos, %s (uso: user set <kg> [edad] [M|F])",
+                         (unsigned int)csafe.getUserWeightKg(),
+                         (unsigned int)csafe.getUserAge(),
+                         (csafe.getUserGender() == 2) ? "F" : "M");
+    } else if (input.startsWith("user set ") || input.startsWith("USER SET ")) {
+        String rest = input.substring(9);
+        rest.trim();
+        int sp1 = rest.indexOf(' ');
+        int weight = (sp1 < 0) ? rest.toInt() : rest.substring(0, sp1).toInt();
+        int age = (int)csafe.getUserAge();
+        uint8_t gender = csafe.getUserGender();
+        if (sp1 >= 0) {
+            String tail = rest.substring(sp1 + 1);
+            tail.trim();
+            int sp2 = tail.indexOf(' ');
+            String ageTok = (sp2 < 0) ? tail : tail.substring(0, sp2);
+            if (ageTok.length() > 0) age = ageTok.toInt();
+            if (sp2 >= 0) {
+                String gTok = tail.substring(sp2 + 1);
+                gTok.trim();
+                if (gTok.equalsIgnoreCase("F") || gTok == "2") gender = 2;
+                else if (gTok.equalsIgnoreCase("M") || gTok == "1") gender = 1;
+            }
+        }
+        if (weight < 20 || weight > 250 || age < 10 || age > 99) {
+            DebugLog::println("[CLI] Valores invalidos. Uso: user set <20-250 kg> [10-99 edad] [M|F]");
+        } else {
+            saveUserProfile((uint16_t)weight, (uint8_t)age, gender);
+            csafe.setUserProfile((uint16_t)weight, (uint8_t)age, gender);
+            DebugLog::printf("[CLI] Perfil usuario guardado en NVS: %d kg, %d anos, %s",
+                             weight, age, (gender == 2) ? "F" : "M");
+        }
     } else if (input.equalsIgnoreCase("reboot")) {
         DebugLog::println("[CLI] Reiniciando ESP32...");
         delay(250);
@@ -628,6 +673,7 @@ void printHelpMenu() {
     DebugLog::println("  debug hex on|off         - Sniffer crudo TX/RX en hexadecimal");
     DebugLog::println("  sim on|off / sim hr <bpm>- Simulador interno para Zwift/Kinni");
     DebugLog::println("  ftms control on|off      - Alterna FTMS Solo-Lectura / Control Point (NVS)");
+    DebugLog::println("  user set <kg> [edad] [M|F] - Guarda perfil de usuario CSAFE (SETUSERINFO 0x2B)");
     DebugLog::println("  reboot                   - Reinicia el ESP32");
     DebugLog::println("  wifi set \"SSID\" \"PASS\"   - Guarda Wi-Fi en NVS y conecta");
     DebugLog::println("  wifi status|on|off|clear - Gestion de Wi-Fi Debug y OTA");
@@ -646,6 +692,27 @@ void saveFtmsControlEnabled(bool enabled) {
     Preferences prefs;
     prefs.begin("ftms_cfg", false);
     prefs.putBool("ctrl", enabled);
+    prefs.end();
+}
+
+void loadUserProfile(uint16_t& weight_kg, uint8_t& age, uint8_t& gender) {
+    Preferences prefs;
+    prefs.begin("user_cfg", true);
+    weight_kg = prefs.getUShort("weight", 70);
+    age       = prefs.getUChar("age", 35);
+    gender    = prefs.getUChar("gender", 1);
+    prefs.end();
+    if (weight_kg < 20 || weight_kg > 250) weight_kg = 70;
+    if (age < 10 || age > 99) age = 35;
+    if (gender != 1 && gender != 2) gender = 1;
+}
+
+void saveUserProfile(uint16_t weight_kg, uint8_t age, uint8_t gender) {
+    Preferences prefs;
+    prefs.begin("user_cfg", false);
+    prefs.putUShort("weight", weight_kg);
+    prefs.putUChar("age", age);
+    prefs.putUChar("gender", gender);
     prefs.end();
 }
 

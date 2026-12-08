@@ -116,6 +116,14 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   </summary>
   <div class="cl-body">
     <div>
+      <div class="cl-ver">v3.4.0 <span>2026-12-08</span></div>
+      <ul>
+        <li>Secuencia at&oacute;mica <code>goInUse()</code> (&lt;300 ms): <code>GOIDLE &rarr; GOHAVEID &rarr; SETUSERINFO (0x2B+0x80) &rarr; GOINUSE</code> (default <code>70 kg, 35 a&ntilde;os, M</code>, editable con <code>user set</code> en NVS).</li>
+        <li>A&ntilde;adido <code>0x80 (GETSTATUS)</code> a todos los comandos largos de escritura (<code>SETSPEED</code>, <code>SETGRADE</code>, <code>SETUSERINFO</code>) para ACK inmediato en Life Fitness CLST.</li>
+        <li>Potencia BLE restaurada a <code>+3 dBm</code> para Wi-Fi/HTTP fluido manteniendo <code>0x2AD9</code> siempre presente.</li>
+      </ul>
+    </div>
+    <div>
       <div class="cl-ver">v3.3.2 <span>2026-12-08</span></div>
       <ul>
         <li>Restauradas caracter&iacute;sticas <code>0x2AD4</code>/<code>0x2AD5</code>/<code>0x2AD9</code> en modo Telemetr&iacute;a para compatibilidad con Kinni (respondiendo <code>NOT_SUPPORTED</code> en velocidad/inclinaci&oacute;n).</li>
@@ -258,6 +266,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         <div class="hw-k">Perfiles BLE</div><div class="hw-v" id="hwBleSvc">--</div>
         <div class="hw-k">Modo FTMS</div><div class="hw-v" id="hwFtmsMode">--</div>
         <div class="hw-k">Clientes BLE</div><div class="hw-v" id="hwBleMax">--</div>
+        <div class="hw-k">Perfil Usuario</div><div class="hw-v" id="hwUser">--</div>
       </div>
     </div>
     <div class="hw-sec">
@@ -446,6 +455,7 @@ async function pollHardware(){
     document.getElementById('hwBleSvc').textContent = (br.ble_services || []).join(' + ');
     document.getElementById('hwFtmsMode').textContent = br.ftms_control ? 'Control + Telemetria' : 'Telemetria Solo-Lectura';
     document.getElementById('hwBleMax').textContent = (br.ble_clients || 0) + ' / ' + (br.ble_max_clients || 2);
+    document.getElementById('hwUser').textContent = (br.user_weight_kg || 70) + ' kg \u2022 ' + (br.user_age || 35) + ' a\u00f1os \u2022 ' + (br.user_gender || 'M');
 
     const capEl = document.getElementById('hwCaps');
     const caps = tm.capabilities || {};

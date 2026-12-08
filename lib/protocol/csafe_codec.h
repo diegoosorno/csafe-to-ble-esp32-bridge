@@ -53,4 +53,11 @@ size_t buildSetSpeedPayload(float speed_kmh, uint8_t preferred_unit,
 size_t buildSetInclinePayload(float incline_pct, uint8_t preferred_unit,
                               uint8_t* out_payload, size_t max_len);
 
+/**
+ * @brief Construye el payload CSAFE_SETUSERINFO_CMD (0x2B, 7 bytes):
+ *        [0x2B, 0x05, weight_lsb, weight_msb, 0x27 (kg), age, gender (1=M, 2=F)]
+ */
+size_t buildSetUserInfoPayload(uint16_t weight_kg, uint8_t age, uint8_t gender,
+                               uint8_t* out_payload, size_t max_len);
+
 } // namespace csafe_codec
